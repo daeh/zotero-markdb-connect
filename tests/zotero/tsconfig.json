@@ -1,7 +1,7 @@
 {
   "extends": "../../tsconfig.base",
   "compilerOptions": {
-    "types": ["zotero-types", "mocha", "chai"]
+    "types": ["zotero-types"]
   },
   "include": ["./**/*.ts", "../../src", "../../typings", "../../package.json"]
 }

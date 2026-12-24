@@ -1,3 +1,5 @@
+import { assert, describe, it } from 'zotero-plugin-scaffold/test'
+
 import addonManifest from '../../addon/manifest.json'
 import { config, version as packageVersion } from '../../package.json'
 import updateBetaManifest from '../../update-beta.json'
@@ -17,7 +19,7 @@ import updateManifest from '../../update.json'
  * parameter), but it calls `Blocklist.getAddonBlocklistState()` per candidate,
  * and a release gate should not depend on blocklist data being fetchable.
  *
- * Both behaviors are taken from Zotero 10.0 (Firefox 140 ESR).
+ * Both behaviors are taken from Zotero 11.0 (Firefox 153).
  */
 
 declare const Services: {
@@ -104,7 +106,7 @@ function entry(version: string, strict_min_version: string, strict_max_version: 
 }
 
 const ZOTERO_10 = ['9.999', '10.*'] as const
-const ZOTERO_11 = ['10.999', '11.*'] as const
+const ZOTERO_11 = ['11.0', '11.*'] as const
 
 /** The entry the build being tested would prepend: `package.json` version, `addon/manifest.json` range. */
 const currentEntry = entry(packageVersion, currentRange.strict_min_version, currentRange.strict_max_version)
@@ -166,8 +168,8 @@ describe('updater routing', function () {
 
   describe('release feed', function () {
     it('builds the current entry from the manifest range', function () {
-      assert.strictEqual(currentRange.strict_min_version, '9.999')
-      assert.strictEqual(currentRange.strict_max_version, '10.*')
+      assert.strictEqual(currentRange.strict_min_version, '11.0')
+      assert.strictEqual(currentRange.strict_max_version, '11.*')
     })
 
     const feeds = [
@@ -176,8 +178,20 @@ describe('updater routing', function () {
     ] as const
 
     for (const { channel, entries } of feeds) {
+      it('keeps ' + channel + ' releases on their stable Zotero line after a version bump', function () {
+        const candidate = { ...currentEntry, version: '99.0.0' }
+        const feed = [candidate, ...entries]
+        for (const version of ['10.0', '10.1000']) {
+          assert.strictEqual(selectUpdate(feed, version, '0.0.1')?.version, '0.2.5')
+          assert.isNull(selectUpdate(feed, version, '0.2.5'))
+        }
+        assert.isNull(selectUpdate(feed, '11.0-beta.1', '0.2.5'))
+        assert.isNull(selectUpdate(feed, '12.0', '0.2.5'))
+        for (const version of ['11.0', '11.1']) assert.strictEqual(selectUpdate(feed, version, '0.2.5'), candidate)
+      })
       const routing = [
-        { zotero: '10.0', expected: packageVersion },
+        { zotero: '11.0', expected: packageVersion },
+        { zotero: '10.0', expected: '0.2.5' },
         { zotero: '9.0.6', expected: '0.2.2' },
         { zotero: '8.0', expected: '0.1.8' },
         { zotero: '7.0.32', expected: '0.1.8' },
@@ -200,11 +214,8 @@ describe('updater routing', function () {
     }
 
     it('hands an installed v0.2.4 over in two hops: frozen feed, then release feed', function () {
-      // Hop 1: v0.2.4 polls the frozen feed, which gains a bridge sharing its head's range.
-      const frozenHead = releaseEntries[0]
-      assert.ok(frozenHead?.applications.zotero, 'the frozen feed has a Zotero head entry')
-      const { strict_min_version, strict_max_version } = frozenHead.applications.zotero
-      const bridge = entry('0.2.5', strict_min_version, strict_max_version)
+      // Isolate this historical bridge from future changes to the frozen head.
+      const bridge = entry('0.2.5', ...ZOTERO_10)
       const frozenWithBridge = [bridge, ...releaseEntries]
       assert.strictEqual(selectUpdate(frozenWithBridge, '10.0', '0.2.4')?.version, '0.2.5')
 
@@ -218,7 +229,7 @@ describe('updater routing', function () {
       const zotero11Bridge = entry('0.3.0', ...ZOTERO_11)
 
       // An install that missed the Zotero 10 bridge, then upgraded to Zotero 11.
-      const withoutZotero11Bridge = [zotero10Bridge, ...releaseEntries]
+      const withoutZotero11Bridge = [zotero10Bridge]
       assert.isNull(selectUpdate(withoutZotero11Bridge, '11.0', '0.2.4'))
 
       const withZotero11Bridge = [zotero11Bridge, zotero10Bridge, ...releaseEntries]
@@ -226,16 +237,15 @@ describe('updater routing', function () {
       assert.strictEqual(selectUpdate(withZotero11Bridge, '10.0', '0.2.4')?.version, '0.2.5')
     })
 
-    it('narrows an overlapping release to the new major in the frozen feed', function () {
-      // 0.3.0 supports Zotero 10 and 11, but its frozen-feed bridge entry advertises only Zotero 11,
-      // so Zotero 10 installs still cross via the Zotero 10 bridge.
-      const frozen = [entry('0.3.0', ...ZOTERO_11), entry('0.2.5', ...ZOTERO_10), ...releaseEntries]
+    it('narrows a hypothetical release supporting Zotero 10 and 11 to Zotero 11 in the frozen feed', function () {
+      const hypotheticalVersion = '99.1.0'
+      const frozen = [entry(hypotheticalVersion, ...ZOTERO_11), entry('0.2.5', ...ZOTERO_10), ...releaseEntries]
       assert.strictEqual(selectUpdate(frozen, '10.0', '0.2.4')?.version, '0.2.5')
-      assert.strictEqual(selectUpdate(frozen, '11.0', '0.2.4')?.version, '0.3.0')
+      assert.strictEqual(selectUpdate(frozen, '11.0', '0.2.4')?.version, hypotheticalVersion)
 
-      // The release feed carries 0.3.0's real range, so bridged Zotero 10 installs reach it there.
-      const releaseFeed = [entry('0.3.0', '9.999', '11.*'), entry('0.2.5', ...ZOTERO_10), ...releaseEntries]
-      assert.strictEqual(selectUpdate(releaseFeed, '10.0', '0.2.5')?.version, '0.3.0')
+      // The release feed advertises the full range to installs that already crossed the Zotero 10 bridge.
+      const releaseFeed = [entry(hypotheticalVersion, '9.999', '11.*'), entry('0.2.5', ...ZOTERO_10), ...releaseEntries]
+      assert.strictEqual(selectUpdate(releaseFeed, '10.0', '0.2.5')?.version, hypotheticalVersion)
     })
 
     it('keeps offering the last Zotero 10 release after releases move to Zotero 11', function () {

@@ -5,6 +5,7 @@ import { getPref, setPref } from '../utils/prefs'
 
 import { getErrorMessage, Logger, trace } from './mdbcLogger'
 import { getParam } from './mdbcParam'
+import { ShortcutListener } from './shortcutListener'
 
 import type {
   Entry,
@@ -36,6 +37,7 @@ export class Notifier {
   }
 
   static notify(data: notificationData): void {
+    if (!addon.data.alive) return
     const header = `${config.addonName} : ${data.title}`
 
     let messageArray: NotificationMessage[]
@@ -75,25 +77,8 @@ export class Notifier {
 }
 
 export class systemInterface {
-  static expandSelection(ids: 'selected' | number | number[]): number[] {
-    if (Array.isArray(ids)) return ids
-
-    if (ids === 'selected') {
-      try {
-        return ztoolkit.getGlobal('ZoteroPane').getSelectedItems(true)
-      } catch (err) {
-        // getSelectedItems throws when the selection is empty.
-        Logger.log('expandSelection', `Could not get selected items: ${getErrorMessage(err)}`, false, 'warn')
-        return []
-      }
-    }
-
-    return [ids]
-  }
-
   @trace
-  static async dumpDebuggingLog() {
-    const data = JSON.stringify(await Logger.dump(), null, 1)
+  static async dumpDebuggingLog(data: string) {
     const filename = `${config.addonName.replace('-', '')}-logs.json`
 
     const filepathstr = await new ztoolkit.FilePicker(
@@ -106,7 +91,7 @@ export class systemInterface {
       filename,
     ).open()
 
-    if (!filepathstr) return
+    if (!filepathstr || !addon.data.alive) return
 
     Logger.log('saveDebuggingLog', `Saving to ${filepathstr}`, false, 'info')
 
@@ -134,7 +119,7 @@ export class systemInterface {
       filename,
     ).open()
 
-    if (!filepathstr) return
+    if (!filepathstr || !addon.data.alive) return
 
     Logger.log('saveJsonFile', `Saving to ${filepathstr}`, false, 'info')
 
@@ -272,9 +257,30 @@ function registerMenu<T extends _ZoteroTypes.MenuManager.ValidTarget>(
   name: MenuName,
   options: _ZoteroTypes.MenuManager.MenuOptions<T>,
 ): string | false {
+  const existing = registeredMenus.get(name)
+  if (existing) return existing
   const key = Zotero.MenuManager.registerMenu(options)
   if (key) registeredMenus.set(name, key)
   return key
+}
+
+// MenuManager owns the outer menu. Each popup owns its entries and callbacks.
+export function populateLinkedNotes<T extends { name: string }>(
+  menu: Element,
+  entries: readonly T[],
+  dispatch: (entry: T) => void,
+) {
+  const popup = menu.querySelector('menupopup')
+  if (!popup) return
+  popup.querySelectorAll('.mdbc-linked-entry').forEach((node) => node.remove())
+  if (entries.length < 2) return
+  for (const entry of entries) {
+    const child = popup.ownerDocument.createXULElement('menuitem')
+    child.classList.add('mdbc-linked-entry')
+    child.setAttribute('label', entry.name)
+    child.addEventListener('command', () => dispatch(entry))
+    popup.appendChild(child)
+  }
 }
 
 export class UIHelpers {
@@ -306,6 +312,9 @@ export class UIHelpers {
       results[name] = Zotero.MenuManager.unregisterMenu(key)
     }
     registeredMenus.clear()
+    for (const win of Zotero.getMainWindows()) {
+      win.document.querySelectorAll('.mdbc-linked-entry').forEach((node) => node.remove())
+    }
     return results
   }
 
@@ -375,170 +384,61 @@ export class UIHelpers {
       }
     }
 
-    type Action = 'open' | 'reveal'
-    type LibraryMenuContext = _ZoteroTypes.MenuManager.LibraryMenuContext
-    type LibraryMenuData = _ZoteroTypes.MenuManager.MenuData<LibraryMenuContext>
+    type Context = _ZoteroTypes.MenuManager.LibraryMenuContext
+    const matches = ({ items }: Context): Entry[] =>
+      items?.length === 1 && items[0] ? DataManager.getEntryList(items[0].id) : []
 
-    const openSubmenuChildren: LibraryMenuData[] = []
-    const revealSubmenuChildren: LibraryMenuData[] = []
-
-    const buildChild = (action: Action, entry: Entry, i: number): LibraryMenuData => ({
-      menuType: 'menuitem',
-      _key: `zotero-custom-menu-mdbc-${action}-${i}`,
-      onShowing: (_ev: Event, ctx: LibraryMenuContext) => {
-        try {
-          ctx.menuElem.setAttribute('label', entry.name)
-        } catch (e) {
-          Zotero.logError(e as Error)
-        }
-      },
-      onCommand: () => {
-        try {
-          if (action === 'open') dispatchOpen(entry)
-          else dispatchReveal(entry)
-        } catch (e) {
-          Zotero.logError(e as Error)
-        }
-      },
-    })
-
-    const rebuildChildren = (target: LibraryMenuData[], action: Action, entries: Entry[]): void => {
-      target.length = 0
-      entries.forEach((entry, i) => target.push(buildChild(action, entry, i)))
+    const action = (open: boolean, submenu: boolean) => {
+      const name = open ? 'itemOpen' : 'itemReveal'
+      const id = open ? 'contextmenuitem-open-default' : 'contextmenuitem-reveal'
+      const dispatch = open ? dispatchOpen : dispatchReveal
+      const icon = open
+        ? `chrome://${config.addonRef}/content/icons/open-note.svg`
+        : 'chrome://zotero/skin/16/universal/show-item.svg'
+      const show = (_event: Event, ctx: Context) => {
+        const entries = matches(ctx)
+        ctx.setVisible(submenu ? entries.length > 1 : entries.length === 1)
+        if (!submenu) return
+        populateLinkedNotes(ctx.menuElem, entries, (entry) => {
+          if (addon.data.alive) dispatch(entry)
+        })
+      }
+      const common = { icon, l10nID: getLocaleID(id), onShowing: show }
+      return registerMenu(submenu ? (open ? 'itemOpenSubmenu' : 'itemRevealSubmenu') : name, {
+        menuID: config.addonID + '-itemmenu-' + (open ? 'open' : 'reveal') + (submenu ? '-submenu' : ''),
+        pluginID: config.addonID,
+        target: 'main/library/item',
+        menus: [
+          submenu
+            ? { ...common, menuType: 'submenu', menus: [] }
+            : {
+                ...common,
+                menuType: 'menuitem',
+                onCommand: (_event: Event, ctx: Context) => {
+                  const entries = matches(ctx)
+                  if (addon.data.alive && entries.length === 1 && entries[0]) dispatch(entries[0])
+                },
+              },
+        ],
+      })
     }
-
-    const itemOpen = registerMenu('itemOpen', {
-      menuID: `${config.addonID}-itemmenu-open`,
-      pluginID: config.addonID,
-      target: 'main/library/item',
-      menus: [
-        {
-          menuType: 'menuitem',
-          l10nID: getLocaleID('contextmenuitem-open-default'),
-          icon: 'chrome://zotero/skin/16/universal/note.svg',
-          onShowing: (_event: Event, context: LibraryMenuContext) => {
-            const entries = UIHelpers.getEntriesForSelection()
-            context.setVisible(!!entries && entries.length === 1)
-          },
-          onCommand: () => {
-            const entries = UIHelpers.getEntriesForSelection()
-            const entry = entries?.length === 1 ? entries[0] : undefined
-            if (entry !== undefined) dispatchOpen(entry)
-          },
-        },
-      ],
-    })
-    const itemReveal = registerMenu('itemReveal', {
-      menuID: `${config.addonID}-itemmenu-reveal`,
-      pluginID: config.addonID,
-      target: 'main/library/item',
-      menus: [
-        {
-          menuType: 'menuitem',
-          l10nID: getLocaleID('contextmenuitem-reveal'),
-          icon: 'chrome://zotero/skin/16/universal/show-item.svg',
-          onShowing: (_event: Event, context: LibraryMenuContext) => {
-            const entries = UIHelpers.getEntriesForSelection()
-            context.setVisible(!!entries && entries.length === 1)
-          },
-          onCommand: () => {
-            const entries = UIHelpers.getEntriesForSelection()
-            const entry = entries?.length === 1 ? entries[0] : undefined
-            if (entry !== undefined) dispatchReveal(entry)
-          },
-        },
-      ],
-    })
-    const itemOpenSubmenu = registerMenu('itemOpenSubmenu', {
-      menuID: `${config.addonID}-itemmenu-open-submenu`,
-      pluginID: config.addonID,
-      target: 'main/library/item',
-      menus: [
-        {
-          menuType: 'submenu',
-          icon: 'chrome://zotero/skin/16/universal/note.svg',
-          onShowing: (_ev: Event, ctx: LibraryMenuContext) => {
-            const entries = UIHelpers.getEntriesForSelection()
-            if (!entries || entries.length < 2) {
-              ctx.setVisible(false)
-              return
-            }
-            ctx.menuElem.setAttribute('label', getString('contextmenuitem-open-default'))
-            rebuildChildren(openSubmenuChildren, 'open', entries)
-            ctx.setVisible(true)
-          },
-          menus: openSubmenuChildren,
-        },
-      ],
-    })
-    const itemRevealSubmenu = registerMenu('itemRevealSubmenu', {
-      menuID: `${config.addonID}-itemmenu-reveal-submenu`,
-      pluginID: config.addonID,
-      target: 'main/library/item',
-      menus: [
-        {
-          menuType: 'submenu',
-          icon: 'chrome://zotero/skin/16/universal/show-item.svg',
-          onShowing: (_ev: Event, ctx: LibraryMenuContext) => {
-            const entries = UIHelpers.getEntriesForSelection()
-            if (!entries || entries.length < 2) {
-              ctx.setVisible(false)
-              return
-            }
-            ctx.menuElem.setAttribute('label', getString('contextmenuitem-reveal'))
-            rebuildChildren(revealSubmenuChildren, 'reveal', entries)
-            ctx.setVisible(true)
-          },
-          menus: revealSubmenuChildren,
-        },
-      ],
-    })
-    return [itemOpen, itemReveal, itemOpenSubmenu, itemRevealSubmenu]
-  }
-
-  static getEntriesForSelection(): Entry[] | null {
-    try {
-      const pane = Zotero.getActiveZoteroPane()
-      if (!pane) return null
-      const items = pane.getSelectedItems()
-      if (items?.length !== 1) return null
-      const item = items[0]
-      if (item === undefined) return null
-      const itemId = item.id
-      if (!DataManager.checkForZotId(itemId)) return null
-      const entries = DataManager.getEntryList(itemId)
-      return entries.length > 0 ? entries : null
-    } catch {
-      return null
-    }
-  }
-
-  static hasMarkdownEntryForSelection(): boolean {
-    return UIHelpers.getEntriesForSelection() !== null
-  }
-
-  @trace
-  static highlightTaggedRows() {
-    const tagstrParam = getParam.tagstr()
-    if (!tagstrParam.valid) return
-    const tagstr = tagstrParam.value
-
-    const spans: NodeListOf<HTMLSpanElement> = Zotero.getMainWindow().document.querySelectorAll(
-      `span[aria-label*="Tag ${tagstr}."]`,
-    )
-
-    spans.forEach((span) => {
-      span.style.color = 'red'
-    })
+    return [action(true, false), action(false, false), action(true, true), action(false, true)]
   }
 }
 
 export class prefHelpers {
   @trace
-  static async chooseVaultFolder() {
-    const vaultpath = await new ztoolkit.FilePicker('Select Folder containing MD reading notes', 'folder').open()
+  static async chooseVaultFolder(owner: Window) {
+    const vaultpath = await new ztoolkit.FilePicker(
+      'Select Folder containing MD reading notes',
+      'folder',
+      undefined,
+      undefined,
+      owner,
+    ).open()
 
     try {
+      if (!addon.data.alive) return
       if (!vaultpath) throw new Error('No folder selected')
 
       const vaultpathObj = Zotero.File.pathToFile(vaultpath)
@@ -671,7 +571,8 @@ export class prefHelpers {
 export class Registrar {
   @trace
   static registerPrefs() {
-    void Zotero.PreferencePanes.register({
+    return Zotero.PreferencePanes.register({
+      scripts: [rootURI + 'content/scripts/preferences.js'],
       pluginID: addon.data.config.addonID,
       src: rootURI + 'content/preferences.xhtml',
       label: getString('prefs-title'),
@@ -681,54 +582,35 @@ export class Registrar {
 }
 
 export class KeyboardShortcuts {
-  private static currentCallback: ((ev: KeyboardEvent, options: { keyboard?: unknown }) => void) | null = null
-  private static currentShortcut: string | null = null
+  private static binding = ''
+  private static readonly listener = new ShortcutListener(
+    () => (addon.data.alive ? this.binding : ''),
+    (ids) => this.openSelectedItemNote(ids),
+  )
 
-  @trace
   static registerShortcuts() {
-    const pref = getPref('shortcutOpenNote')
-    const shortcut = pref && pref.trim() !== '' ? pref.trim() : null
+    this.binding = getPref('shortcutOpenNote')?.trim() ?? ''
+    ztoolkit.Keyboard.unregister(this.listener.handle)
+    if (this.binding) ztoolkit.Keyboard.register(this.listener.handle)
+  }
 
-    if (this.currentCallback) {
-      ztoolkit.Keyboard.unregister(this.currentCallback)
-      this.currentCallback = null
-      this.currentShortcut = null
-    }
+  static attach(win: Window) {
+    this.listener.attach(win)
+  }
 
-    if (!shortcut) {
-      return
-    }
+  static detach(win: Window) {
+    this.listener.detach(win)
+  }
 
-    this.currentShortcut = shortcut
-
-    this.currentCallback = (ev, keyOptions) => {
-      if (keyOptions.keyboard) {
-        const kb = keyOptions.keyboard as { equals: (s: string) => boolean }
-
-        // Block accel+A (Select All) to prevent freezing with large selections.
-        if (kb.equals('accel,a')) {
-          return
-        }
-
-        const targetName = (ev.target as HTMLElement)?.localName?.toLowerCase() || ''
-        if (['input', 'textarea', 'select', 'search-textbox', 'textbox'].includes(targetName)) {
-          return
-        }
-
-        if (kb.equals(this.currentShortcut!)) {
-          this.openSelectedItemNote()
-        }
-      }
-    }
-
-    ztoolkit.Keyboard.register(this.currentCallback)
+  static shutdown() {
+    this.listener.shutdown()
+    ztoolkit.Keyboard.unregister(this.listener.handle)
+    this.binding = ''
   }
 
   @trace
-  static openSelectedItemNote() {
+  static openSelectedItemNote(selectedItemIds: number[]) {
     try {
-      const selectedItemIds = systemInterface.expandSelection('selected')
-
       if (selectedItemIds.length === 0) {
         Notifier.notify({
           title: 'No Selection',

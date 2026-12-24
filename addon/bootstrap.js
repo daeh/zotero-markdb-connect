@@ -10,13 +10,8 @@ var chromeHandle
 
 function install(data, reason) {}
 
-async function startup({ id, version, resourceURI, rootURI }, reason) {
+async function startup({ rootURI }, reason) {
   await Zotero.initializationPromise
-
-  // Zotero 7 introduced rootURI; earlier versions provide resourceURI.
-  if (!rootURI) {
-    rootURI = resourceURI.spec
-  }
 
   var aomStartup = Components.classes['@mozilla.org/addons/addon-manager-startup;1'].getService(
     Components.interfaces.amIAddonManagerStartup,
@@ -31,8 +26,17 @@ async function startup({ id, version, resourceURI, rootURI }, reason) {
   }
   ctx._globalThis = ctx
 
-  Services.scriptloader.loadSubScript(`${rootURI}/content/scripts/__addonRef__.js`, ctx)
-  await Zotero.__addonInstance__.hooks.onStartup()
+  try {
+    Services.scriptloader.loadSubScriptWithOptions(`${rootURI}content/scripts/__addonRef__.js`, {
+      target: ctx,
+      allowUnsafeURL: true,
+      ignoreCache: true,
+    })
+    await Zotero.__addonInstance__.hooks.onStartup()
+  } catch (error) {
+    shutdown()
+    throw error
+  }
 }
 
 async function onMainWindowLoad({ window }, reason) {
@@ -43,22 +47,12 @@ async function onMainWindowUnload({ window }, reason) {
   await Zotero.__addonInstance__?.hooks.onMainWindowUnload(window)
 }
 
-function shutdown({ id, version, resourceURI, rootURI }, reason) {
-  if (reason === APP_SHUTDOWN) {
-    return
-  }
-
-  if (typeof Zotero === 'undefined') {
-    Zotero = Components.classes['@zotero.org/Zotero;1'].getService(Components.interfaces.nsISupports).wrappedJSObject
-  }
-  Zotero.__addonInstance__?.hooks.onShutdown()
-
-  Cc['@mozilla.org/intl/stringbundle;1'].getService(Components.interfaces.nsIStringBundleService).flushBundles()
-
-  Cu.unload(`${rootURI}/content/scripts/__addonRef__.js`)
-
-  if (chromeHandle) {
-    chromeHandle.destruct()
+function shutdown(data, reason) {
+  if (reason === APP_SHUTDOWN) return
+  try {
+    Zotero.__addonInstance__?.hooks.onShutdown()
+  } finally {
+    chromeHandle?.destruct()
     chromeHandle = null
   }
 }

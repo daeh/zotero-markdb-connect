@@ -7,9 +7,7 @@
     type="text/css"
     href="chrome://__addonRef__/content/preferences.css" />
 </linkset>
-<vbox
-  id="zotero-prefpane-__addonRef__"
-  onload="Zotero.__addonInstance__.hooks.onPrefsEvent('load', { window })">
+<vbox id="zotero-prefpane-__addonRef__">
   <groupbox>
     <label
       class="mdbc-pref-text-center mdbc-pref-label-hone"
@@ -33,8 +31,8 @@
           readonly="true"
           class="mdbc-pref-textbox-flex1" />
         <button
-          label="Choose"
-          oncommand="return Zotero.__addonInstance__.hooks.onPrefsEvent('chooseVaultFolder')" />
+          id="zotero-prefpane-__addonRef__-choose"
+          label="Choose" />
       </hbox>
       <label>__addonName__ will search this directory recursively for markdown files.</label>
     </groupbox>
@@ -49,11 +47,7 @@
         id="zotero-prefpane-__addonRef__-filefilterstrategy-default"
         value="default"
         label="Default File Filter"
-        class="mdbc-pref-radio-main"
-        oncommand="
-          document.getElementById('zotero-prefpane-__addonRef__-filefilterstrategy-custom-options').setAttribute('style', 'opacity: 30%;')
-          document.getElementById('zotero-prefpane-__addonRef__-filefilterstrategy-default-options').setAttribute('style', 'opacity: 100%;')
-        " />
+        class="mdbc-pref-radio-main" />
       <html:div
         class="mdbc-pref-options-div"
         id="zotero-prefpane-__addonRef__-filefilterstrategy-default-options">
@@ -71,11 +65,7 @@
         id="zotero-prefpane-__addonRef__-filefilterstrategy-custom"
         value="customfileregexp"
         label="Custom File Filter"
-        class="mdbc-pref-radio-main"
-        oncommand="
-          document.getElementById('zotero-prefpane-__addonRef__-filefilterstrategy-custom-options').setAttribute('style', 'opacity: 100%;')
-          document.getElementById('zotero-prefpane-__addonRef__-filefilterstrategy-default-options').setAttribute('style', 'opacity: 30%;')
-        " />
+        class="mdbc-pref-radio-main" />
       <html:div
         class="mdbc-pref-options-div"
         id="zotero-prefpane-__addonRef__-filefilterstrategy-custom-options">
@@ -90,10 +80,7 @@
             type="text"
             id="zotero-prefpane-__addonRef__-filepattern"
             preference="filepattern"
-            class="mdbc-pref-textbox-partialwidth"
-            onchange="return Zotero.__addonInstance__.hooks.onPrefsEvent('checkRegExpValid', { value: this.value })" /><html:span class="mdbc-pref-options-span-right mdbc-pref-options-code-span"
-            ><html:code>/i</html:code></html:span
-          >
+            class="mdbc-pref-textbox-partialwidth" /><html:span class="mdbc-pref-options-span-right mdbc-pref-options-code-span"><html:code>/i</html:code></html:span>
         </hbox>
         <description class="mdbc-pref-description-indent">If the citation key is present in the filename pattern, you can include one capturing group to match it.</description>
         <description class="mdbc-pref-description-indent"
@@ -119,12 +106,7 @@
           id="zotero-prefpane-__addonRef__-matchstrategy-citekeyyaml"
           value="citekeyyaml"
           label="Citation key - taken from YAML metadata"
-          class="mdbc-pref-radio-main"
-          oncommand="
-            document.getElementById('zotero-prefpane-__addonRef__-matchstrategy-citekeyyaml-options').setAttribute('style', 'opacity: 100%;')
-            document.getElementById('zotero-prefpane-__addonRef__-matchstrategy-citekeyregexp-options').setAttribute('style', 'opacity: 30%;')
-            document.getElementById('zotero-prefpane-__addonRef__-matchstrategy-zotid-options').setAttribute('style', 'opacity: 30%;')
-          " />
+          class="mdbc-pref-radio-main" />
 
         <html:div
           class="mdbc-pref-options-div"
@@ -138,8 +120,7 @@
               type="text"
               id="zotero-prefpane-__addonRef__-yamlkeyword"
               preference="yamlkeyword"
-              class="mdbc-pref-textbox-partialwidth"
-              onchange="Zotero.__addonInstance__.hooks.onPrefsEvent('checkMetadataFormat', { value: this.value })" /><html:span class="mdbc-pref-options-span-right"> </html:span>
+              class="mdbc-pref-textbox-partialwidth" /><html:span class="mdbc-pref-options-span-right"> </html:span>
           </hbox>
           <description class="mdbc-pref-description-indent"
             >If you want to extract the citekey from a markdown note's metadata, indicate the keyword here. A common value is: '<html:code>citekey</html:code>'.</description
@@ -154,12 +135,7 @@
           id="zotero-prefpane-__addonRef__-matchstrategy-citekeyregexp"
           value="citekeyregexp"
           label="Citation key - captured with custom RegExp"
-          class="mdbc-pref-radio-main"
-          oncommand="
-            document.getElementById('zotero-prefpane-__addonRef__-matchstrategy-citekeyyaml-options').setAttribute('style', 'opacity: 30%;')
-            document.getElementById('zotero-prefpane-__addonRef__-matchstrategy-citekeyregexp-options').setAttribute('style', 'opacity: 100%;')
-            document.getElementById('zotero-prefpane-__addonRef__-matchstrategy-zotid-options').setAttribute('style', 'opacity: 30%;')
-          " />
+          class="mdbc-pref-radio-main" />
 
         <html:div
           class="mdbc-pref-options-div"
@@ -173,10 +149,7 @@
               type="text"
               id="zotero-prefpane-__addonRef__-citekeypattern"
               preference="citekeypattern"
-              class="mdbc-pref-textbox-partialwidth"
-              onchange="return Zotero.__addonInstance__.hooks.onPrefsEvent('checkRegExpValid', { value: this.value })" /><html:span class="mdbc-pref-options-span-right mdbc-pref-options-code-span"
-              ><html:code>/m</html:code></html:span
-            >
+              class="mdbc-pref-textbox-partialwidth" /><html:span class="mdbc-pref-options-span-right mdbc-pref-options-code-span"><html:code>/m</html:code></html:span>
           </hbox>
           <description class="mdbc-pref-description-indent"
             >If you want to extract the citekey from a markdown file's contents, specify a RegExp with one capturing group here. It should return exactly one match per file.</description
@@ -193,12 +166,7 @@
           id="zotero-prefpane-__addonRef__-matchstrategy-zotid"
           value="zotitemkey"
           label="Zotero-Item-Key - captured with custom RegExp"
-          class="mdbc-pref-radio-main"
-          oncommand="
-            document.getElementById('zotero-prefpane-__addonRef__-matchstrategy-citekeyyaml-options').setAttribute('style', 'opacity: 30%;')
-            document.getElementById('zotero-prefpane-__addonRef__-matchstrategy-citekeyregexp-options').setAttribute('style', 'opacity: 30%;')
-            document.getElementById('zotero-prefpane-__addonRef__-matchstrategy-zotid-options').setAttribute('style', 'opacity: 100%;')
-          " />
+          class="mdbc-pref-radio-main" />
 
         <html:div
           class="mdbc-pref-options-div"
@@ -212,10 +180,7 @@
               type="text"
               id="zotero-prefpane-__addonRef__-zotkeyregexp"
               preference="zotkeyregexp"
-              class="mdbc-pref-textbox-partialwidth"
-              onchange="return Zotero.__addonInstance__.hooks.onPrefsEvent('checkRegExpValid', { value: this.value })" /><html:span class="mdbc-pref-options-span-right mdbc-pref-options-code-span"
-              ><html:code>/m</html:code></html:span
-            >
+              class="mdbc-pref-textbox-partialwidth" /><html:span class="mdbc-pref-options-span-right mdbc-pref-options-code-span"><html:code>/m</html:code></html:span>
           </hbox>
           <description class="mdbc-pref-description-indent"
             >E.g. for a Zotero item that can be opened with this URI <html:code>zotero://select/library/items/ABCD1234</html:code> the RegExp should return a single match:
@@ -242,12 +207,7 @@
           id="zotero-prefpane-__addonRef__-mdeditor-obsidian"
           value="obsidian"
           label="Obsidian"
-          class="mdbc-pref-radio-main"
-          oncommand="
-            document.getElementById('zotero-prefpane-__addonRef__-mdeditor-obsidian-options').setAttribute('style', 'opacity: 100%;')
-            document.getElementById('zotero-prefpane-__addonRef__-mdeditor-logseq-options').setAttribute('style', 'opacity: 30%;')
-            document.getElementById('zotero-prefpane-__addonRef__-mdeditor-system-options').setAttribute('style', 'opacity: 30%;')
-          " />
+          class="mdbc-pref-radio-main" />
 
         <html:div
           class="mdbc-pref-options-div"
@@ -329,12 +289,7 @@
           id="zotero-prefpane-__addonRef__-mdeditor-logseq"
           value="logseq"
           label="logseq"
-          class="mdbc-pref-radio-main"
-          oncommand="
-            document.getElementById('zotero-prefpane-__addonRef__-mdeditor-obsidian-options').setAttribute('style', 'opacity: 30%;')
-            document.getElementById('zotero-prefpane-__addonRef__-mdeditor-logseq-options').setAttribute('style', 'opacity: 100%;')
-            document.getElementById('zotero-prefpane-__addonRef__-mdeditor-system-options').setAttribute('style', 'opacity: 30%;')
-          " />
+          class="mdbc-pref-radio-main" />
 
         <html:div
           class="mdbc-pref-options-div"
@@ -380,12 +335,7 @@
           id="zotero-prefpane-__addonRef__-mdeditor-system"
           value="system"
           label="System's Default Editor"
-          class="mdbc-pref-radio-main"
-          oncommand="
-            document.getElementById('zotero-prefpane-__addonRef__-mdeditor-obsidian-options').setAttribute('style', 'opacity: 30%;')
-            document.getElementById('zotero-prefpane-__addonRef__-mdeditor-logseq-options').setAttribute('style', 'opacity: 30%;')
-            document.getElementById('zotero-prefpane-__addonRef__-mdeditor-system-options').setAttribute('style', 'opacity: 100%;')
-          " />
+          class="mdbc-pref-radio-main" />
 
         <html:div
           class="mdbc-pref-options-div"
@@ -406,7 +356,10 @@
     <label class="mdbc-pref-subsection-title">Keyboard Shortcut to Open Linked Note</label>
     <html:div class="mdbc-pref-options-div">
       <groupbox>
-        <description>Define a keyboard shortcut to quickly open the linked markdown note for the selected Zotero item.</description>
+        <description
+          >Open the linked Markdown note for the selected item. In note bodies, use Ctrl, Cmd, or Alt. Typing and editor commands take priority, including Option combinations that enter text on
+          macOS.</description
+        >
         <hbox class="mdbc-pref-hbox-indent">
           <html:span class="mdbc-pref-options-span-first">Shortcut:</html:span>
           <button
@@ -430,8 +383,7 @@
             type="text"
             id="zotero-prefpane-__addonRef__-tagstr"
             preference="tagstr"
-            class="mdbc-pref-textbox-partialwidth"
-            onchange="Zotero.__addonInstance__.hooks.onPrefsEvent('checkTagStr', { value: this.value })" /><html:span class="mdbc-pref-options-span-right"> </html:span>
+            class="mdbc-pref-textbox-partialwidth" /><html:span class="mdbc-pref-options-span-right"> </html:span>
         </hbox>
       </groupbox>
     </html:div>
@@ -486,22 +438,16 @@
         <description>If you're encountering errors, you can generate a debugging file to examine yourself and/or to include in a GitHub issue.</description>
         <button
           id="zotero-prefpane-__addonRef__-rundebug-button"
-          label="Generate Debugging File"
-          oncommand="Zotero.__addonInstance__.hooks.onPrefsEvent('syncMarkDBSaveDebug')" />
+          label="Generate Debugging File" />
       </groupbox>
     </html:div>
 
     <label class="mdbc-pref-subsection-title">Git Help</label>
     <html:div class="mdbc-pref-options-div">
       <groupbox>
-        <description>Open Issue on GitHub</description>
-        <description
-          >Open Issue on GitHub Open Issue on GitHub Open Issue on GitHub Open Issue on GitHub Open Issue on GitHub Open Issue on GitHub Open Issue on GitHub Open Issue on GitHub</description
-        >
         <button
           id="zotero-prefpane-__addonRef__-gitissue-button"
-          label="Open Issue on GitHub"
-          oncommand="Zotero.launchURL('https://github.com/daeh/zotero-markdb-connect/issues?q=is%3Aissue+is%3Aopen+sort%3Aupdated-desc')" />
+          label="Open Issue on GitHub" />
       </groupbox>
     </html:div>
 

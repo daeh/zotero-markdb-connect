@@ -1,3 +1,5 @@
+import { after, assert, before, describe, it } from 'zotero-plugin-scaffold/test'
+
 import { config } from '../../package.json'
 import { ScanMarkdownFiles } from '../../src/modules/mdbcScan'
 
@@ -65,6 +67,56 @@ describe('Markdown sync', function () {
     assert.isTrue(item.hasTag(fixtureTag))
   })
 
+  it('publishes fresh links even when saving the tag fails', async function () {
+    assert.exists(item)
+    const plugin = getTestPlugin()
+    const previous = plugin.hooks.DataStore().data
+    item.removeTag(fixtureTag)
+    await item.saveTx()
+    const original = Object.getOwnPropertyDescriptor(item, 'saveTx')
+    let attempted = false
+    Object.defineProperty(item, 'saveTx', {
+      configurable: true,
+      value: () => {
+        attempted = true
+        return Promise.reject(new Error('Simulated tag write failure'))
+      },
+    })
+    try {
+      await plugin.hooks.syncMarkDB()
+      const store = plugin.hooks.DataStore()
+      assert.isTrue(attempted)
+      assert.isFalse(store.cleanrun)
+      assert.notStrictEqual(store.data, previous)
+      assert.deepEqual(store.zotIds, [item.id])
+      assert.isTrue(store.data[item.id]?.[0]?.path.endsWith(fixtureFilename))
+    } finally {
+      if (original) Object.defineProperty(item, 'saveTx', original)
+      else Reflect.deleteProperty(item, 'saveTx')
+      item.removeTag(fixtureTag)
+      await plugin.hooks.syncMarkDB()
+    }
+  })
+
+  it('drops a pending sync on shutdown without writing tags or replacing the previous matches', async function () {
+    assert.exists(item)
+    const plugin = getTestPlugin()
+    await plugin.hooks.syncMarkDB()
+    const before = plugin.hooks.DataStore().data
+    item.removeTag(fixtureTag)
+    await item.saveTx()
+    try {
+      const pending = plugin.hooks.syncMarkDB()
+      plugin.data.alive = false
+      await pending
+      assert.isFalse(item.hasTag(fixtureTag))
+      assert.strictEqual(plugin.hooks.DataStore().data, before)
+    } finally {
+      plugin.data.alive = true
+      await plugin.hooks.syncMarkDB()
+    }
+  })
+
   it('accumulates and deduplicates every matched Zotero key', function () {
     const entry = makeEntry(['FIRSTKEY', 'SECONDKEY', 'FIRSTKEY'])
     const scanInternals = ScanMarkdownFiles as unknown as ScanInternals
@@ -118,18 +170,24 @@ describe('Markdown sync', function () {
       assert.strictEqual(
         await troubleshootCount(async () => {
           await plugin.hooks.syncMarkDB()
-          await plugin.hooks.onMainWindowLoad(win)
+          plugin.hooks.onMainWindowLoad(win)
         }),
         0,
       )
 
-      // The same transition through a window load.
+      // Opening another window must preserve the most recent scan.
       useSourcedir(fixtureSourcedir)
       await plugin.hooks.syncMarkDB()
       resetMenus()
       assert.strictEqual(await troubleshootCount(() => ensureTroubleshootMenu()), 0)
       useSourcedir(emptyDir)
-      assert.strictEqual(await troubleshootCount(() => plugin.hooks.onMainWindowLoad(win)), 1)
+      assert.strictEqual(
+        await troubleshootCount(() => {
+          plugin.hooks.onMainWindowLoad(win)
+        }),
+        0,
+      )
+      assert.deepEqual(plugin.hooks.DataStore().zotIds, [item.id])
 
       // A sync that fails its configuration check counts as failed and keeps the previous mappings.
       useSourcedir(fixtureSourcedir)
@@ -167,6 +225,12 @@ describe('Markdown sync', function () {
         'the report heading',
       )
       assert.strictEqual(heading.textContent, config.addonName)
+      const saveLabel = 'Save Full Debugging Logs'
+      assert.strictEqual(win.document.getElementById('save')?.textContent, saveLabel)
+      Zotero.Prefs.set(sourcedirPref, fixtureSourcedir, true)
+      await plugin.hooks.syncMarkDB()
+      assert.isFalse(win.closed)
+      assert.strictEqual(win.document.getElementById('save')?.textContent, saveLabel)
 
       win.close()
       await waitFor(() => reportDialogWindow(plugin) === undefined, 'the report dialog to close')

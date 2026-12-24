@@ -1,5 +1,7 @@
+import { assert, describe, it } from 'zotero-plugin-scaffold/test'
+
 import { config } from '../../package.json'
-import { prefHelpers } from '../../src/modules/mdbcUX'
+import { populateLinkedNotes, prefHelpers } from '../../src/modules/mdbcUX'
 
 import { countMenuRegistrations, getNewHook, getTestPlugin, globalMenuNames, menuIDs } from './helpers/plugin'
 
@@ -41,6 +43,59 @@ describe('startup', function () {
     assert.isTrue(prefHelpers.checkTagStr('linked/#note'))
   })
 
+  it('handles only its own pane load and records, clears, and reloads the shortcut', function () {
+    const plugin = getTestPlugin()
+    const onPrefsEvent = getNewHook(plugin, 'onPrefsEvent')
+    const pref = config.prefsPrefix + '.shortcutOpenNote'
+    const initial = Zotero.Prefs.get(pref, true)
+    assert.strictEqual(initial, 'accel,shift,p')
+    const id = 'zotero-prefpane-' + config.addonRef
+    // Exercise the plugin's real listeners on a fragment in the test page.
+    const root = document.createElement('div')
+    root.id = id
+    const record = document.createElement('button')
+    record.id = id + '-shortcutOpenNote-btn'
+    const clear = document.createElement('button')
+    clear.id = id + '-shortcutOpenNote-clear'
+    root.append(record, clear)
+    try {
+      onPrefsEvent('load', { window })
+      document.body.append(root)
+      record.dispatchEvent(new Event('load'))
+      assert.isFalse(record.hasAttribute('label'))
+      root.dispatchEvent(new Event('load'))
+      const label = record.getAttribute('label')
+      assert.include(label, Zotero.isMac ? '⌘' : 'Ctrl')
+      record.dispatchEvent(new Event('command'))
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'P',
+          code: 'KeyP',
+          shiftKey: true,
+          ctrlKey: !Zotero.isMac,
+          metaKey: Zotero.isMac,
+        }),
+      )
+      assert.strictEqual(record.getAttribute('label'), label)
+      record.dispatchEvent(new Event('command'))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F12', code: 'F12', altKey: true }))
+      assert.strictEqual(Zotero.Prefs.get(pref, true), 'alt,F12')
+      root.dispatchEvent(new Event('unload'))
+      clear.dispatchEvent(new Event('command'))
+      assert.strictEqual(Zotero.Prefs.get(pref, true), 'alt,F12')
+      onPrefsEvent('load', { window })
+      root.dispatchEvent(new Event('load'))
+      clear.dispatchEvent(new Event('command'))
+      assert.strictEqual(Zotero.Prefs.get(pref, true), '')
+      assert.strictEqual(record.getAttribute('label'), '[Click to record]')
+    } finally {
+      root.dispatchEvent(new Event('unload'))
+      root.remove()
+      Zotero.Prefs.clear(pref, true)
+      getNewHook(plugin, 'registerGlobalUI')()
+    }
+  })
+
   describe('toolkit lifecycle', function () {
     it('does not patch Zotero item field accessors', function () {
       // zotero-plugin-toolkit's PatchHelper installs a native function named `wrapper`.
@@ -68,7 +123,9 @@ describe('startup', function () {
       const plugin = getTestPlugin()
       const toolkit = plugin.data.ztoolkit
 
-      const counts = await countMenuRegistrations(() => plugin.hooks.onMainWindowLoad(Zotero.getMainWindow()))
+      const counts = await countMenuRegistrations(() => {
+        plugin.hooks.onMainWindowLoad(Zotero.getMainWindow())
+      })
 
       assert.isTrue(plugin.data.ztoolkit === toolkit, 'onMainWindowLoad replaced the toolkit')
       for (const name of globalMenuNames) {
@@ -93,11 +150,34 @@ describe('startup', function () {
         assert.deepEqual(received, ['alt,shift,F12'])
       } finally {
         plugin.data.ztoolkit.Keyboard.unregister(callback)
+        plugin.hooks.onMainWindowLoad(win)
       }
     })
   })
 
   describe('global menus', function () {
+    it('keeps simultaneous Open and Reveal menus independent across refreshes', function () {
+      const doc = Zotero.getMainWindow().document
+      const makeMenu = () => {
+        const menu = doc.createXULElement('menu')
+        const popup = doc.createXULElement('menupopup')
+        menu.appendChild(popup)
+        return { menu, popup }
+      }
+      const open = makeMenu()
+      const reveal = makeMenu()
+      const entries = Array.from({ length: 30 }, (_, i) => ({ name: String(i) }))
+      const dispatched: string[] = []
+      populateLinkedNotes(open.menu, entries, (entry) => dispatched.push('open ' + entry.name))
+      populateLinkedNotes(reveal.menu, entries.toReversed(), (entry) => dispatched.push('reveal ' + entry.name))
+      assert.lengthOf(open.popup.children, 30)
+      open.popup.firstElementChild?.dispatchEvent(new Event('command'))
+      populateLinkedNotes(open.menu, entries.slice(0, 1), () => assert.fail('stale entry'))
+      assert.lengthOf(open.popup.children, 0)
+      reveal.popup.firstElementChild?.dispatchEvent(new Event('command'))
+      assert.deepEqual(dispatched, ['open 0', 'reveal 29'])
+    })
+
     it('registers the tools and item-context menus at startup', function () {
       const plugin = getTestPlugin()
       const unregisterGlobalUI = getNewHook(plugin, 'unregisterGlobalUI')

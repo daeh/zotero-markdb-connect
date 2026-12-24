@@ -1,0 +1,13 @@
+{
+  "manifest_version": 2,
+  "name": "MarkDB development process monitor",
+  "version": "1.0",
+  "applications": {
+    "zotero": {
+      "id": "mdbc-runner@example.invalid",
+      "strict_min_version": "11.0",
+      "strict_max_version": "11.*",
+      "update_url": "https://example.invalid/updates.json"
+    }
+  }
+}

@@ -1,0 +1,72 @@
+diff --git a/dist/index.js b/dist/index.js
+index e5b63f4537a7677a00be0ea05cc1aec25dcb80a3..39d82931fd4345987f2a96786c59d0605f394218 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -260,6 +260,7 @@ var TestHttpReporter = class {
+ 				logger.log(data);
+ 				break;
+ 			case "start":
++				this.complete = false;
+ 				logger.newLine();
+ 				break;
+ 			case "suite":
+@@ -287,6 +288,7 @@ var TestHttpReporter = class {
+ 				break;
+ 			case "suite end": break;
+ 			case "end":
++				this.complete = true;
+ 				this.passed = data.passed;
+ 				this.failed = data.failed;
+ 				logger.newLine();
+@@ -715,13 +717,17 @@ async function createTester(ctx) {
+ 	});
+ 	async function dispose() {
+ 		disposing ??= (async () => {
+-			await watcher?.close();
+-			watcher = void 0;
+ 			reporter.stop();
+-			await testBundler.dispose();
+-			zotero.exit();
+-			await builder.dispose();
+-			settleRun();
++			if (!reporter.complete || !Number.isSafeInteger(reporter.passed) || reporter.passed <= 0 || reporter.failed !== 0) process.exitCode = 1;
++			try {
++				const results = await Promise.allSettled([zotero.exit(), watcher?.close(), testBundler.dispose(), builder.dispose()]);
++				for (const result of results) if (result.status === "rejected") throw result.reason;
++			} catch (error) {
++				process.exitCode = 1;
++				logger.error(error);
++			} finally {
++				settleRun();
++			}
+ 		})();
+ 		return disposing;
+ 	}
+@@ -748,12 +754,16 @@ async function createTester(ctx) {
+ 		await testBundler.generate();
+ 		await ctx.hooks.callHook("test:bundleTests", ctx);
+ 		if (ctx.config.test.headless && !process.env.ZOTERO_SETUP_COMPLETE) await prepareHeadless();
++		if (disposing) return disposing;
+ 		await zotero.run();
+-		zotero.process?.on("close", () => {
+-			logger.info("Zotero terminated.");
+-			dispose();
++		if (disposing) return disposing;
++		void zotero.waitForExit().then(dispose, (error) => {
++			process.exitCode = 1;
++			logger.error(error);
++			return dispose();
+ 		});
+ 		await ctx.hooks.callHook("test:run", ctx);
++		if (disposing) return disposing;
+ 		if (ctx.config.test.watch) watcher = watch([...ctx.config.source, ...ctx.config.test.entries], [...ctx.config.watchIgnore], {
+ 			onChange: async (path) => {
+ 				if (isSourceFile(path)) {
+@@ -777,7 +787,6 @@ async function createTester(ctx) {
+ 			}
+ 		});
+ 		await settled;
+-		process.exitCode = reporter.failed ? 1 : 0;
+ 	}
+ 	return {
+ 		run,

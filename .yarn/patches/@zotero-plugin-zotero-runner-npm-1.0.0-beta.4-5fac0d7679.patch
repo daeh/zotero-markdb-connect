@@ -1,0 +1,203 @@
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 31a6333f4c66bea47a1bcb3b81576224f04df918..f80811965385964c1793e045ed77d5f3466b34a3 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -125,21 +125,8 @@ export declare class ZoteroRunner {
+     reloadError: unknown;
+   }>;
+   reloadAllPlugins(): Promise<void>;
+-  /**
+-   * True if a Zotero process using this runner's profile is still running.
+-   * Instance-level wrapper over `isZoteroRunningByProfile`: callers that
+-   * hold a runner should use this instead of re-deriving the profile path.
+-   */
+-  isRunning(): boolean;
+-  /**
+-   * Stop the Zotero instance this runner started.
+-   *
+-   * The spawned process is only Zotero's bootstrap launcher: it re-executes
+-   * Zotero under a new PID and exits, so `this.process.pid` does not identify
+-   * the live instance. Stop by profile instead — this also avoids taking down
+-   * sibling instances of parallel projects.
+-   */
+-  exit(): void;
++  waitForExit(): Promise<void>;
++  exit(): Promise<void>;
+ }
+ /**
+  * Remove Zotero log files (matching `zotero-*.log`) in `dir` that are
+@@ -148,15 +135,6 @@ export declare class ZoteroRunner {
+  * are ignored.
+  */
+ export declare function cleanupOldLogs(dir: string): Promise<void>;
+-/**
+- * True if a Zotero process whose command line references the profile path is
+- * still running.
+- */
+-export declare function isZoteroRunningByProfile(profilePath: string): boolean;
+-/**
+- * Kills every Zotero process whose command line references the profile path.
+- */
+-export declare function killZoteroByProfile(profilePath: string): void;
+ declare class MessagingClient extends EventEmitter {
+   private incomingData;
+   private pendingRequests;
+@@ -188,7 +166,7 @@ export declare class RemoteFirefox {
+    * uncaught exceptions.
+    */
+   private createClient;
+-  connect(port: number): Promise<MessagingClient>;
++  connect(port: number, run?: { checkStartup(): void }): Promise<MessagingClient>;
+   disconnect(): void;
+   private addonRequest;
+   private getAddonsActor;
+diff --git a/dist/index.js b/dist/index.js
+index b3d516951366c82e46174843a76c1aff1bcc50fc..c9873af1dcd59155d34c82bfc3555d7e4d589009 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -1,3 +1,4 @@
++import { createRequire } from "node:module";
+ import { mkdir, readFile, readdir, rm, stat, unlink } from "node:fs/promises";
+ import { generateSync } from "@swc-next/generator";
+ import { parseSync } from "@swc-next/parser";
+@@ -531,49 +532,6 @@ const prefs = {
+ 	...prefsFirefox,
+ 	...prefsZotero
+ };
+-// src/zotero/process-control.ts
+-/** Escape a literal string for use inside an ERE (pgrep -f pattern). */
+-function escapeRegExp(value) {
+-	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+-}
+-/**
+-* True if a Zotero process whose command line references the profile path is
+-* still running.
+-*/
+-function isZoteroRunningByProfile(profilePath) {
+-	try {
+-		if (isWindows) {
+-			const script = `$ProgressPreference = 'SilentlyContinue'; [bool](Get-CimInstance Win32_Process -Filter "Name='zotero.exe'" | Where-Object { $_.CommandLine -like '*${profilePath.replaceAll("'", "''")}*' })`;
+-			const encoded = Buffer.from(script, "utf16le").toString("base64");
+-			return execSync(`powershell -NoProfile -EncodedCommand ${encoded}`, { encoding: "utf8" }).trim().endsWith("True");
+-		}
+-		execSync(`pgrep -f "(^|/)zotero[^/[:space:]]*([[:space:]]|$).*${escapeRegExp(profilePath)}"`, { stdio: "ignore" });
+-		return true;
+-	} catch {
+-		return false;
+-	}
+-}
+-/**
+-* Kills every Zotero process whose command line references the profile path.
+-*/
+-function killZoteroByProfile(profilePath) {
+-	try {
+-		if (isWindows) {
+-			const script = [
+-				"$ProgressPreference = 'SilentlyContinue'; ",
+-				"$all = Get-CimInstance Win32_Process -Filter \"Name='zotero.exe'\"; ",
+-				"$ids = @{}; ",
+-				"$all | ForEach-Object { $ids[$_.ProcessId] = $true }; ",
+-				`$all | Where-Object { $_.CommandLine -like '*${profilePath.replaceAll("'", "''")}*' } `,
+-				"| ForEach-Object { taskkill /f /t /pid $_.ProcessId 2>$null | Out-Null }; ",
+-				"$all | Where-Object { $_.CommandLine -like '*-contentproc*' -and -not $ids[$_.ParentProcessId] } ",
+-				"| ForEach-Object { taskkill /f /pid $_.ProcessId 2>$null | Out-Null };"
+-			].join("");
+-			const encoded = Buffer.from(script, "utf16le").toString("base64");
+-			execSync(`powershell -NoProfile -EncodedCommand ${encoded}`);
+-		} else if (isMacOS || isLinux) execSync(`pkill -9 -f "${profilePath}"`);
+-	} catch {}
+-}
+ // src/zotero/rdp-client.ts
+ const DEFAULT_HOST = "127.0.0.1";
+ const UNSOLICITED_EVENTS = /* @__PURE__ */ new Set([
+@@ -788,9 +746,10 @@ var RemoteFirefox = class {
+ 		});
+ 		return client;
+ 	}
+-	async connect(port) {
++	async connect(port, run) {
+ 		let lastError;
+ 		for (const _ of Array.from({ length: MAX_RETRIES })) try {
++			run?.checkStartup();
+ 			this.client = this.createClient();
+ 			await this.client.connect(port);
+ 			return this.client;
+@@ -971,12 +930,15 @@ var ZoteroRunner = class {
+ 				}))
+ 			}
+ 		};
++		const { ZoteroRun } = createRequire(import.meta.url)(resolve("tools/runner.ts"));
++		this.session = new ZoteroRun(profilePath);
+ 		logger.debug(this.options);
+ 	}
+ 	async run() {
++		if (this.stopping) return;
+ 		await this.setupProfile();
+ 		await this.startZoteroInstance();
+-		if (!this.options.plugins.asProxy) await this.installTemporaryPlugins();
++		if (!this.stopping && !this.options.plugins.asProxy) await this.installTemporaryPlugins();
+ 	}
+ 	/**
+ 	* Preparing the development environment
+@@ -1013,7 +975,7 @@ var ZoteroRunner = class {
+ 		if (this.options.profile.dataDir) args.push("--dataDir", this.options.profile.dataDir);
+ 		if (this.options.binary.devtools) args.push("--jsdebugger");
+ 		if (this.options.binary.debugWindow) args.push("-ZoteroDebug");
+-		if (this.options.binary.debugLog) args.push("-ZoteroDebugText");
++		if (this.options.binary.debugLog) args.push("-debug-text");
+ 		args.push(...this.options.binary.args);
+ 		const remotePort = await findFreeTcpPort();
+ 		args.push("-start-debugger-server", String(remotePort));
+@@ -1023,7 +985,8 @@ var ZoteroRunner = class {
+ 			XPCOM_DEBUG_BREAK: "stack",
+ 			NS_TRACE_MALLOC_DISABLE_STACKS: "1"
+ 		};
+-		this.process = spawn(this.options.binary.path, args, { env });
++		if (this.stopping) return;
++		this.process = await this.session.launch((options) => spawn(this.options.binary.path, args, options), env);
+ 		logger.debug(`Zotero started, pid: ${this.process.pid}`);
+ 		if (this.options.binary.debugLog) captureOutputToLogFiles(this.process, this.options.binary.debugLogDir);
+ 		else {
+@@ -1031,7 +994,8 @@ var ZoteroRunner = class {
+ 			this.process.stderr.on("data", () => {});
+ 		}
+ 		logger.debug("Connecting to the remote Firefox debugger...");
+-		await this.remoteFirefox.connect(remotePort);
++		await this.remoteFirefox.connect(remotePort, this.session);
++		await this.session.identify(this.remoteFirefox);
+ 		logger.debug(`Connected to the remote Firefox debugger on port: ${remotePort}`);
+ 	}
+ 	async installTemporaryPlugins() {
+@@ -1102,27 +1066,12 @@ var ZoteroRunner = class {
+ 			if (res.reloadError instanceof Error) logger.error(res.reloadError);
+ 		}
+ 	}
+-	/**
+-	* True if a Zotero process using this runner's profile is still running.
+-	* Instance-level wrapper over `isZoteroRunningByProfile`: callers that
+-	* hold a runner should use this instead of re-deriving the profile path.
+-	*/
+-	isRunning() {
+-		return isZoteroRunningByProfile(this.options.profile.path);
++	waitForExit() {
++		return this.session.waitForExit();
+ 	}
+-	/**
+-	* Stop the Zotero instance this runner started.
+-	*
+-	* The spawned process is only Zotero's bootstrap launcher: it re-executes
+-	* Zotero under a new PID and exits, so `this.process.pid` does not identify
+-	* the live instance. Stop by profile instead — this also avoids taking down
+-	* sibling instances of parallel projects.
+-	*/
+ 	exit() {
+-		this.remoteFirefox.disconnect();
+-		this.process?.kill();
+-		if (!this.isRunning()) return;
+-		killZoteroByProfile(this.options.profile.path);
++		this.stopping ??= this.session.close(this.remoteFirefox).finally(() => this.remoteFirefox.disconnect());
++		return this.stopping;
+ 	}
+ };
+-export { PrefsManager, RemoteFirefox, ZoteroRunner, cleanupOldLogs, findFreeTcpPort, findZoteroBinary, isZoteroRunningByProfile, killZoteroByProfile, validateZoteroBinary };
++export { PrefsManager, RemoteFirefox, ZoteroRunner, cleanupOldLogs, findFreeTcpPort, findZoteroBinary, validateZoteroBinary };

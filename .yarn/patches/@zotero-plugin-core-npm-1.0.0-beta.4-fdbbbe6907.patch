@@ -1,0 +1,46 @@
+diff --git a/dist/index.js b/dist/index.js
+index c9ce640573b04fe9348d6bb5085217bb932530cd..ab628f5a890698a7369ca40a7d95bf059e55f5b8 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -613,11 +613,15 @@ async function createDevServer(ctx) {
+ 	});
+ 	async function dispose() {
+ 		disposing ??= (async () => {
+-			await watcher?.close();
+-			watcher = void 0;
+-			runner.exit();
+-			await builder.dispose();
+-			settleRun();
++			try {
++				const results = await Promise.allSettled([runner.exit(), watcher?.close(), builder.dispose()]);
++				for (const result of results) if (result.status === "rejected") throw result.reason;
++			} catch (error) {
++				process.exitCode = 1;
++				logger.error(error);
++			} finally {
++				settleRun();
++			}
+ 		})();
+ 		return disposing;
+ 	}
+@@ -632,13 +636,14 @@ async function createDevServer(ctx) {
+ 			await builder.run({ pack: false });
+ 			await ctx.hooks.callHook("serve:prebuild", ctx);
+ 		}
++		if (disposing) return disposing;
+ 		await runner.run();
+-		const onZoteroExit = () => {
+-			logger.info("Zotero terminated.");
+-			dispose();
+-		};
+-		runner.process?.on("exit", onZoteroExit);
+-		runner.process?.on("close", onZoteroExit);
++		if (disposing) return disposing;
++		void runner.waitForExit().then(dispose, (error) => {
++			process.exitCode = 1;
++			logger.error(error);
++			return dispose();
++		});
+ 		watcher = watch([...ctx.config.source], [...ctx.config.watchIgnore], {
+ 			onReady: async () => {
+ 				await ctx.hooks.callHook("serve:ready", ctx);

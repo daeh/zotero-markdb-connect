@@ -1,40 +1,12 @@
-import { createHash } from 'node:crypto'
-import { copyFile, cp, mkdir, readFile } from 'node:fs/promises'
+import { cp } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 import { defineConfig } from 'zotero-plugin-scaffold'
 
 import pkg from './package.json' with { type: 'json' }
 
-const CHAI_SHA256 = 'bdc229d660afad0313fc10d6afb5a339956a18c4c6e819d3eb5d8b94f314c202'
-const MOCHA_SHA256 = '7ac4696c5a84aa2c0daa5d01d6be813d5ac94da0c4722e0545bad26606a2b638'
-
-const chaiSource = resolve('tests/zotero/vendor/chai.js')
-const mochaSource = resolve('node_modules/mocha/mocha.js')
-const scaffoldCache = resolve('.scaffold/cache')
 const scaffoldTestVault = resolve('.scaffold/test/data/fixture-vault')
 const testFixtureVault = resolve('tests/zotero/fixtures/vault')
-
-async function verifySha256(filePath: string, expected: string): Promise<void> {
-  const actual = createHash('sha256')
-    .update(await readFile(filePath))
-    .digest('hex')
-  if (actual !== expected) {
-    throw new Error(`SHA-256 mismatch for ${filePath}: expected ${expected}, got ${actual}`)
-  }
-}
-
-async function prepareZoteroTestHarness(): Promise<void> {
-  await Promise.all([verifySha256(chaiSource, CHAI_SHA256), verifySha256(mochaSource, MOCHA_SHA256)])
-  await Promise.all([
-    mkdir(scaffoldCache, { recursive: true }),
-    cp(testFixtureVault, scaffoldTestVault, { recursive: true }),
-  ])
-  await Promise.all([
-    copyFile(chaiSource, resolve(scaffoldCache, 'chai.js')),
-    copyFile(mochaSource, resolve(scaffoldCache, 'mocha.js')),
-  ])
-}
 
 export default defineConfig({
   source: ['src', 'addon'],
@@ -66,15 +38,15 @@ export default defineConfig({
     },
     esbuildOptions: [
       {
-        entryPoints: ['src/index.ts'],
+        entryPoints: { [pkg.config.addonRef]: 'src/index.ts', preferences: 'src/preferences.ts' },
         define: {
           __env__: `"${process.env.NODE_ENV}"`,
         },
         bundle: true,
         format: 'iife',
         platform: 'browser',
-        target: 'firefox140',
-        outfile: `.scaffold/build/addon/content/scripts/${pkg.config.addonRef}.js`,
+        target: 'firefox153',
+        outdir: '.scaffold/build/addon/content/scripts',
       },
     ],
     // The generated manifests supply only this release's entry (version, link, hash, range); the release script
@@ -87,12 +59,14 @@ export default defineConfig({
   test: {
     entries: 'tests/zotero',
     waitForPlugin: `() => Zotero.${pkg.config.addonInstance}.data.initialized`,
+    prefs: {
+      [`${pkg.config.prefsPrefix}.sourcedir`]: scaffoldTestVault,
+      // Verify that startup repairs an invalid persisted debug mode.
+      [`${pkg.config.prefsPrefix}.debugmode`]: 'invalid-test-value',
+    },
     hooks: {
-      'test:init': async (ctx) => {
-        await prepareZoteroTestHarness()
-        ctx.test.prefs[`${pkg.config.prefsPrefix}.sourcedir`] = scaffoldTestVault
-        // Verify startup repairs an invalid persisted debug mode.
-        ctx.test.prefs[`${pkg.config.prefsPrefix}.debugmode`] = 'invalid-test-value'
+      'test:init': async () => {
+        await cp(testFixtureVault, scaffoldTestVault, { recursive: true })
       },
     },
   },

@@ -2,94 +2,132 @@ import { KeyModifier } from 'zotero-plugin-toolkit'
 
 import { config } from '../../package.json'
 import { getPref, setPref } from '../utils/prefs'
+import { shortcutKey, usableKey } from '../utils/shortcut'
 
-import { KeyboardShortcuts } from './mdbcUX'
+import { KeyboardShortcuts, prefHelpers } from './mdbcUX'
 
-export function registerPrefsScripts(_window: Window): void {
-  if (!addon.data.prefs) {
-    addon.data.prefs = {
-      window: _window,
-      columns: [],
-      rows: [],
-    }
-  } else {
-    addon.data.prefs.window = _window
-  }
-  initShortcutRecorder(_window)
+const panes = new Map<Window, AbortController>()
+const paneID = `zotero-prefpane-${config.addonRef}`
+
+export function unregisterPrefsScripts() {
+  for (const controller of panes.values()) controller.abort()
+  panes.clear()
 }
 
-function initShortcutRecorder(_window: Window) {
-  const doc = _window.document
-  const btn = doc.querySelector(`#zotero-prefpane-${config.addonRef}-shortcutOpenNote-btn`)
-  const clearBtn = doc.querySelector(`#zotero-prefpane-${config.addonRef}-shortcutOpenNote-clear`)
+export function registerPrefsScripts(win: Window) {
+  const doc = win.document
+  panes.get(win)?.abort()
+  const view = doc.defaultView
+  if (!view) return
+  const controller = new view.AbortController()
+  panes.set(win, controller)
+  const { signal } = controller
+  const dispose = () => {
+    controller.abort()
+    panes.delete(win)
+  }
+  win.addEventListener('unload', dispose, { once: true, signal })
 
-  if (!btn || !clearBtn) return
+  // Zotero executes scripts before inserting the pane, then dispatches a
+  // non-bubbling load on each top-level element of the fragment.
+  const onLoad = (event: Event) => {
+    const root = doc.getElementById(paneID)
+    if (!root || event.target !== root) return
+    doc.removeEventListener('load', onLoad, true)
+    root.addEventListener('unload', dispose, { once: true, signal })
+    const button = (id: string, action: () => void) =>
+      doc.getElementById(`${paneID}-${id}`)?.addEventListener('command', action, { signal })
 
-  const currentShortcut = getPref('shortcutOpenNote') || ''
-  updateButtonLabel(btn, currentShortcut)
+    button('choose', () => {
+      void prefHelpers.chooseVaultFolder(win)
+    })
+    button('rundebug-button', () => {
+      addon.hooks.syncMarkDBSaveDebug()
+    })
+    button('gitissue-button', () =>
+      Zotero.launchURL(
+        'https://github.com/daeh/zotero-markdb-connect/issues?q=is%3Aissue+is%3Aopen+sort%3Aupdated-desc',
+      ),
+    )
 
-  btn.addEventListener('command', () => {
-    btn.setAttribute('label', '[Press keys...]')
-    let recordedShortcut = ''
-
-    const keyDownListener = (e: KeyboardEvent) => {
-      e.preventDefault()
-      e.stopPropagation()
-
-      const shortcut = new KeyModifier(recordedShortcut)
-      shortcut.control = e.ctrlKey
-      shortcut.meta = e.metaKey
-      shortcut.shift = e.shiftKey
-      shortcut.alt = e.altKey
-
-      if (!['Shift', 'Meta', 'Ctrl', 'Alt', 'Control'].includes(e.key)) {
-        // Use the physical key code so Alt does not produce locale-specific characters.
-        let key = e.key
-        if (e.code.startsWith('Key')) {
-          key = e.code.slice(3).toLowerCase()
-        } else if (e.code.startsWith('Digit')) {
-          key = e.code.slice(5)
-        } else if (e.code.startsWith('F') && /^F\d+$/.test(e.code)) {
-          key = e.code
+    for (const group of root.querySelectorAll('radiogroup')) {
+      const radios = group.querySelectorAll('radio.mdbc-pref-radio-main')
+      const update = (selected: Element) => {
+        for (const radio of radios) {
+          const options = doc.getElementById(radio.id + '-options')
+          if (options) options.style.opacity = radio === selected ? '1' : '0.3'
         }
-        shortcut.key = key
       }
-
-      recordedShortcut = shortcut.getRaw()
-      btn.setAttribute('label', shortcut.getLocalized() || '[Press keys...]')
+      for (const radio of radios) {
+        radio.addEventListener('command', () => update(radio), { signal })
+        if (radio.hasAttribute('selected') || radio.getAttribute('value') === Reflect.get(group, 'value')) update(radio)
+      }
     }
 
-    const keyUpListener = (e: KeyboardEvent) => {
-      e.preventDefault()
-      e.stopPropagation()
-      _window.removeEventListener('keydown', keyDownListener, true)
-      _window.removeEventListener('keyup', keyUpListener, true)
+    for (const input of root.querySelectorAll<HTMLInputElement>('input[preference]')) {
+      const pref = input.getAttribute('preference')?.split('.').at(-1)
+      input.addEventListener(
+        'change',
+        () => {
+          switch (pref) {
+            case 'yamlkeyword':
+              prefHelpers.checkMetadataFormat(input.value)
+              break
+            case 'tagstr':
+              prefHelpers.checkTagStr(input.value)
+              break
+            case 'filepattern':
+            case 'citekeypattern':
+            case 'zotkeyregexp':
+              prefHelpers.isValidRegExp(input.value)
+              break
+          }
+        },
+        { signal },
+      )
+    }
 
-      if (recordedShortcut) {
-        setPref('shortcutOpenNote', recordedShortcut)
-        updateButtonLabel(btn, recordedShortcut)
+    const record = doc.getElementById(paneID + '-shortcutOpenNote-btn')
+    if (!record) return
+    const refresh = () => {
+      const shortcut = getPref('shortcutOpenNote')
+      // Toolkit localizes explicit modifiers, but leaves the portable "accel" token as-is.
+      const display = shortcut?.replace(/\baccel\b/g, Zotero.isMac ? 'meta' : 'control')
+      record.setAttribute('label', display ? new KeyModifier(display).getLocalized() : '[Click to record]')
+    }
+    let recording: AbortController | undefined
+    const finish = (value?: string) => {
+      recording?.abort()
+      recording = undefined
+      if (value !== undefined) {
+        setPref('shortcutOpenNote', value)
         KeyboardShortcuts.registerShortcuts()
-      } else {
-        updateButtonLabel(btn, getPref('shortcutOpenNote') || '')
       }
+      refresh()
     }
-
-    _window.addEventListener('keydown', keyDownListener, true)
-    _window.addEventListener('keyup', keyUpListener, true)
-  })
-
-  clearBtn.addEventListener('command', () => {
-    setPref('shortcutOpenNote', '')
-    updateButtonLabel(btn, '')
-    KeyboardShortcuts.registerShortcuts()
-  })
-}
-
-function updateButtonLabel(btn: Element, shortcut: string) {
-  if (shortcut) {
-    const km = new KeyModifier(shortcut)
-    btn.setAttribute('label', km.getLocalized() || shortcut)
-  } else {
-    btn.setAttribute('label', '[Click to record]')
+    signal.addEventListener('abort', () => recording?.abort(), { once: true })
+    button('shortcutOpenNote-btn', () => {
+      recording?.abort()
+      recording = new view.AbortController()
+      const options = { capture: true, signal: recording.signal }
+      record.setAttribute('label', '[Press keys...]')
+      win.addEventListener('blur', () => finish(), options)
+      win.addEventListener(
+        'keydown',
+        (event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          if (event.key === 'Escape') return finish()
+          if (!usableKey(event, Zotero.isMac, false)) return
+          const shortcut = new KeyModifier(event)
+          shortcut.key = shortcutKey(event)
+          finish(shortcut.getRaw())
+        },
+        options,
+      )
+    })
+    button('shortcutOpenNote-clear', () => finish(''))
+    refresh()
   }
+  doc.addEventListener('load', onLoad, { capture: true, signal })
 }

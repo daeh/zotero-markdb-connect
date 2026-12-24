@@ -3,7 +3,7 @@ import { config } from '../package.json'
 import hooks from './hooks'
 import { createZToolkit } from './utils/ztoolkit'
 
-import type { ColumnOptions, DialogHelper } from 'zotero-plugin-toolkit'
+import type { DialogHelper } from 'zotero-plugin-toolkit'
 
 class Addon {
   public data: {
@@ -14,11 +14,6 @@ class Addon {
     ztoolkit: ZToolkit
     locale?: {
       current: Localization
-    }
-    prefs?: {
-      window: Window
-      columns: ColumnOptions[]
-      rows: Record<string, string>[]
     }
     dialog?: DialogHelper | undefined
   }

@@ -22,9 +22,6 @@ _memories/
 _development/
 .superpowers/
 
-# SHA-256-pinned third-party bundle
-tests/zotero/vendor/chai.js
-
 # Scaffold-generated typings
 typings/i10n.d.ts
 typings/prefs.d.ts

@@ -10,14 +10,15 @@
       "automerge": true
     },
     {
-      "description": "zotero-plugin-scaffold is 0.x, where a minor can be breaking: automerge patch only.",
-      "matchPackageNames": ["zotero-plugin-scaffold"],
-      "matchUpdateTypes": ["patch"],
-      "automerge": true
+      "description": "Review the three process-lifecycle patches before upgrading Scaffold.",
+      "matchDepNames": ["zotero-plugin-scaffold", "@zotero-plugin/core", "@zotero-plugin/tester", "@zotero-plugin/zotero-runner"],
+      "groupName": "Zotero Plugin Scaffold",
+      "groupSlug": "zotero-plugin-scaffold",
+      "automerge": false
     },
     {
-      "description": "Cap TypeScript below 6.1 until typescript-eslint supports it.",
-      "matchPackageNames": ["typescript"],
+      "description": "Keep TypeScript below 6.1 until typescript-eslint supports a newer version.",
+      "matchDepNames": ["typescript"],
       "allowedVersions": "<6.1.0"
     }
   ]

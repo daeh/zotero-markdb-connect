@@ -2,127 +2,58 @@ import { DataManager } from './dataGlobals'
 import { getErrorMessage, Logger } from './modules/mdbcLogger'
 import { ScanMarkdownFiles } from './modules/mdbcScan'
 import { wrappers } from './modules/mdbcStartupHelpers'
-import { KeyboardShortcuts, Notifier, prefHelpers, Registrar, systemInterface, UIHelpers } from './modules/mdbcUX'
-import { registerPrefsScripts } from './modules/preferenceScript'
-import { getString, initLocale } from './utils/locale'
+import { KeyboardShortcuts, Registrar, systemInterface, UIHelpers } from './modules/mdbcUX'
+import { registerPrefsScripts, unregisterPrefsScripts } from './modules/preferenceScript'
+import { initLocale } from './utils/locale'
 
-type PrefsEvent =
-  | [type: 'load', data: { window: Window }]
-  | [type: 'chooseVaultFolder' | 'syncMarkDBSaveDebug', data?: undefined]
-  | [type: 'checkMetadataFormat' | 'checkRegExpValid' | 'checkTagStr', data: { value: string }]
+let startup: Promise<void> | undefined
 
-async function onStartup() {
-  await Promise.all([Zotero.initializationPromise, Zotero.unlockPromise, Zotero.uiReadyPromise])
-
-  initLocale()
-
-  wrappers.startupVersionCheck()
-
-  Registrar.registerPrefs()
-
-  await Promise.all(Zotero.getMainWindows().map((win) => onMainWindowLoad(win)))
-
-  // Shutdown may have run while the initial scans were pending.
-  if (!addon.data.alive) return
-
-  UIHelpers.registerGlobalUI()
-
-  addon.data.initialized = true
+function onStartup() {
+  return (startup ??= initialize())
 }
 
-async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
-  // MenuManager requires the localization IDs before registration.
-  win.MozXULElement.insertFTLIfNeeded(`${addon.data.config.addonRef}-addon.ftl`)
+async function initialize() {
+  await Promise.all([Zotero.initializationPromise, Zotero.unlockPromise, Zotero.uiReadyPromise])
+  if (!addon.data.alive) return
+  initLocale()
+  wrappers.startupVersionCheck()
+  await Registrar.registerPrefs()
+  if (!addon.data.alive) return
+  for (const win of Zotero.getMainWindows()) onMainWindowLoad(win)
+  UIHelpers.registerGlobalUI()
+  await syncMarkDB()
+  if (addon.data.alive) addon.data.initialized = true
+}
 
-  const popupWin = new ztoolkit.ProgressWindow(addon.data.config.addonName, {
-    closeOnClick: true,
-    closeTime: -1,
-  })
-    .createLine({
-      text: getString('startup-begin'),
-      icon: Notifier.notificationTypes.addon,
-      type: 'default',
-      progress: 0,
-    })
-    .show()
-
-  popupWin.changeLine({
-    progress: 30,
-    text: `[30%]  ${getString('startup-syncing')}`,
-  })
-
-  await ScanMarkdownFiles.syncWrapper(false, false)
-
-  popupWin.changeLine({
-    progress: 80,
-    text: `[80%]  ${getString('startup-finish')}`,
-  })
-
-  UIHelpers.ensureTroubleshootMenu()
-
-  popupWin.changeLine({
-    progress: 100,
-    text: `[100%] ${getString('startup-finish')}`,
-  })
-
-  Logger.log('trace', 'onMainWindowLoad:complete', false, 'trace')
-  Logger.log('startup', 'onMainWindowLoad:complete', true, 'info')
-
-  if (Logger.mode() !== 'minimal' || addon.data.env === 'development') {
-    popupWin.addLines(`DebugMode: ${Logger.mode()}`, Notifier.notificationTypes.debug)
-  }
-
-  if (addon.data.env === 'development') {
-    popupWin.addLines(`ENV: ${addon.data.env}`, Notifier.notificationTypes.debug)
-  }
-
-  popupWin.startCloseTimer(3000)
+function onMainWindowLoad(win: _ZoteroTypes.MainWindow) {
+  if (!addon.data.alive) return
+  win.MozXULElement.insertFTLIfNeeded(addon.data.config.addonRef + '-addon.ftl')
+  KeyboardShortcuts.attach(win)
 }
 
 async function syncMarkDB(): Promise<void> {
-  const displayReport = false
-  const saveLogsToggle = false
-
   try {
-    await ScanMarkdownFiles.syncWrapper(displayReport, saveLogsToggle)
-    UIHelpers.ensureTroubleshootMenu()
-    Logger.log('syncMarkDB', 'finished', true, 'info')
+    await ScanMarkdownFiles.syncWrapper()
   } catch (err) {
-    Logger.log('syncMarkDB', `ERROR :: ${getErrorMessage(err)}`, true, 'error')
+    Logger.log('syncMarkDB', getErrorMessage(err), true, 'error')
   }
 }
 
 function syncMarkDBReport() {
-  const displayReport = true
-  const saveLogsToggle = false
-
-  ScanMarkdownFiles.syncWrapper(displayReport, saveLogsToggle)
-    .then(() => {
-      UIHelpers.ensureTroubleshootMenu()
-      Logger.log('syncMarkDBReport', 'finished', true, 'info')
-    })
-    .catch((err) => {
-      Logger.log('syncMarkDBReport', `ERROR :: ${err}`, true, 'error')
-    })
+  void ScanMarkdownFiles.syncWrapper(true).catch((err: unknown) =>
+    Logger.log('syncMarkDBReport', getErrorMessage(err), true, 'error'),
+  )
 }
 
 function syncMarkDBSaveDebug() {
-  const displayReport = false
-  const saveLogsToggle = true
-
-  ScanMarkdownFiles.syncWrapper(displayReport, saveLogsToggle)
-    .then(() => {
-      UIHelpers.ensureTroubleshootMenu()
-      Logger.log('syncMarkDBSaveDebug', 'finished', true, 'info')
-    })
-    .catch((err) => {
-      Logger.log('syncMarkDBSaveDebug', `ERROR :: ${err}`, true, 'error')
-    })
+  void ScanMarkdownFiles.syncWrapper(false, true).catch((err: unknown) =>
+    Logger.log('syncMarkDBSaveDebug', getErrorMessage(err), true, 'error'),
+  )
 }
 
-function saveLogs() {
+function saveLogs(data: string) {
   systemInterface
-    .dumpDebuggingLog()
+    .dumpDebuggingLog(data)
     .then(() => {
       Logger.log('saveDebuggingLog', 'finished', true, 'info')
     })
@@ -155,15 +86,16 @@ async function Logs() {
   return await Logger.dump()
 }
 
-function onMainWindowUnload(_win: Window): void {
-  // The toolkit outlives windows: KeyboardManager detaches from a closing window on its own.
-  addon.data.dialog?.window?.close()
+function onMainWindowUnload(win: Window): void {
+  KeyboardShortcuts.detach(win)
 }
 
 function onShutdown(): void {
   // Mark the instance stopped first so scans or a report still pending register nothing afterwards.
   addon.data.alive = false
   addon.data.initialized = false
+  unregisterPrefsScripts()
+  KeyboardShortcuts.shutdown()
   UIHelpers.unregisterGlobalUI()
   ztoolkit.unregisterAll()
   addon.data.dialog?.window?.close()
@@ -171,33 +103,8 @@ function onShutdown(): void {
   delete Zotero[addon.data.config.addonInstance]
 }
 
-async function onPrefsEvent(...[type, data]: PrefsEvent): Promise<void> {
-  switch (type) {
-    case 'load':
-      registerPrefsScripts(data.window)
-      break
-    case 'chooseVaultFolder':
-      await prefHelpers.chooseVaultFolder()
-      break
-    case 'checkMetadataFormat':
-      prefHelpers.checkMetadataFormat(data.value)
-      break
-    case 'checkRegExpValid':
-      prefHelpers.isValidRegExp(data.value)
-      break
-    case 'checkTagStr':
-      prefHelpers.checkTagStr(data.value)
-      break
-    case 'syncMarkDBSaveDebug':
-      syncMarkDBSaveDebug()
-      break
-    default:
-      break
-  }
-}
-
-function openSelectedItemNote() {
-  KeyboardShortcuts.openSelectedItemNote()
+function onPrefsEvent(type: 'load', data: { window: Window }) {
+  if (type === 'load' && addon.data.alive) registerPrefsScripts(data.window)
 }
 
 function registerGlobalUI(): string[] {
@@ -221,7 +128,6 @@ export default {
   syncMarkDB,
   syncMarkDBReport,
   syncMarkDBSaveDebug,
-  openSelectedItemNote,
   registerGlobalUI,
   unregisterGlobalUI,
   ensureTroubleshootMenu,

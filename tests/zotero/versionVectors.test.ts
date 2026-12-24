@@ -1,3 +1,5 @@
+import { assert, describe, it } from 'zotero-plugin-scaffold/test'
+
 import vectors from '../fixtures/version-vectors.json'
 
 /**

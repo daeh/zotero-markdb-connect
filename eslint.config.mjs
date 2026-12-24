@@ -65,6 +65,7 @@ const typescriptRulesDev = {
 
 export default defineConfig([
   ...zotero(),
+  { linterOptions: { reportUnusedDisableDirectives: 'error', reportUnusedInlineConfigs: 'error' } },
 
   // Type-aware parsing for TypeScript.
   {
@@ -110,6 +111,7 @@ export default defineConfig([
             './tests/unit/tsconfig.json',
             './tests/zotero/tsconfig.json',
             './tsconfig.repo.json',
+            './tools/tsconfig.json',
           ],
           noWarnOnMultipleProjects: true,
           alwaysTryTypes: true,
@@ -135,7 +137,7 @@ export default defineConfig([
         'error',
         { message: 'Use `Zotero.getMainWindow()` instead.', name: 'window' },
         { message: 'Use `Zotero.getMainWindow().document` instead.', name: 'document' },
-        { message: 'Use `Zotero.getActiveZoteroPane()` instead.', name: 'ZoteroPane' },
+        { message: 'Use the originating window or the items supplied by MenuManager.', name: 'ZoteroPane' },
         'Zotero_Tabs',
       ],
     },
@@ -171,7 +173,7 @@ export default defineConfig([
 
   // Node test runner.
   {
-    files: ['tests/unit/**/*.ts'],
+    files: ['tests/unit/**/*.ts', 'tools/**/*.ts', 'tools/**/*.mjs'],
     languageOptions: {
       globals: {
         ...globals.node,
@@ -206,12 +208,12 @@ export default defineConfig([
     },
   },
 
-  // In-Zotero Mocha/Chai tests.
+  // Node scripts used by both public and private CI.
   {
-    files: ['tests/zotero/**/*.ts'],
+    files: ['tools/**/*.mjs'],
     languageOptions: {
       globals: {
-        ...globals.mocha,
+        ...globals.nodeBuiltin,
       },
     },
   },

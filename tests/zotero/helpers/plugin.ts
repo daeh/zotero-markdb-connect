@@ -25,7 +25,7 @@ interface TestPlugin {
       data: Record<string, Entry[]>
       zotIds: number[]
     }
-    onMainWindowLoad: (win: _ZoteroTypes.MainWindow) => Promise<void>
+    onMainWindowLoad: (win: _ZoteroTypes.MainWindow) => void
     onMainWindowUnload: (win: Window) => void
     syncMarkDB: () => Promise<void>
     syncMarkDBReport: () => void
@@ -37,6 +37,7 @@ export type MenuName = 'sync' | 'troubleshoot' | 'itemOpen' | 'itemReveal' | 'it
 // Hooks that older builds do not have. Keeping them out of TestPlugin lets tests run against an older build fail at
 // their behavioral assertions instead of at plugin lookup.
 interface NewHooks {
+  onPrefsEvent: (type: 'load', data: { window: Window }) => void
   registerGlobalUI: () => string[]
   unregisterGlobalUI: () => Record<MenuName, boolean>
   ensureTroubleshootMenu: () => string | false

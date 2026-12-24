@@ -1,17 +1,18 @@
 import { config, version } from '../../package.json'
-import { DataManager } from '../dataGlobals'
+import { DataManager, MatchStore, publishMatches } from '../dataGlobals'
 import { readFrontmatterScalar } from '../utils/frontmatter'
 import { indexIdsByKey } from '../utils/keyIndex'
 import { getString } from '../utils/locale'
 import { stripAndDecodeNotePrefix } from '../utils/noteName'
 import { getPref, setPref } from '../utils/prefs'
+import { SyncQueue } from '../utils/syncQueue'
 
 import { getErrorMessage, Logger, trace } from './mdbcLogger'
 import { getParam } from './mdbcParam'
 import { wrappers } from './mdbcStartupHelpers'
-import { Notifier, systemInterface } from './mdbcUX'
+import { Notifier, systemInterface, UIHelpers } from './mdbcUX'
 
-import type { Entry, messageData, notificationData, NotificationMessage } from '../mdbcTypes'
+import type { Entry, messageData, NotificationMessage } from '../mdbcTypes'
 import type { DialogData } from 'zotero-plugin-toolkit'
 
 interface DirEntry {
@@ -25,6 +26,10 @@ interface ReportDialogData extends DialogData {
   inputValue?: string
   loadCallback: () => void
   unloadCallback: () => void
+}
+
+function matchedItemSummary(count: number): string {
+  return `Matched ${count} Zotero ${count === 1 ? 'item' : 'items'}.`
 }
 
 const listDirContents = async (dirpath: string): Promise<DirEntry[]> => {
@@ -46,6 +51,7 @@ const listFilesRecursively = async function* (dirpath: string): AsyncGenerator<D
 
   const entries: DirEntry[] = await listDirContents(dirpath)
   for (const entry of entries) {
+    if (!addon.data.alive) return
     try {
       const zfile: nsIFile = Zotero.File.pathToFile(entry.path)
 
@@ -98,7 +104,7 @@ class Utils {
 
 export class ScanMarkdownFiles {
   @trace
-  static async scanVault(): Promise<Entry[]> {
+  static async scanVault(matches: MatchStore): Promise<Entry[]> {
     const res: Entry[] = []
     const reserr: Entry[] = []
 
@@ -136,6 +142,7 @@ export class ScanMarkdownFiles {
     }
 
     const allFiles = await Utils.getFilesRecursively(sourcedir)
+    if (!addon.data.alive) return []
     const filteredFiles = allFiles.filter((file) => re_file.test(file.name))
 
     await Promise.all(
@@ -211,7 +218,7 @@ export class ScanMarkdownFiles {
     if (enableSaveData) Logger.addData(LogDataKey, res, true)
 
     if (reserr.length > 0) {
-      DataManager.markFail()
+      matches.markFail()
       Logger.log(LogDataKey, `ERROR :: ${reserr.length} Errors`, true, 'warn')
       const LogDataErrorsKey = `${LogDataKey}-Errors`
       if (enableSaveData) Logger.addData(LogDataErrorsKey, reserr, true)
@@ -250,7 +257,7 @@ export class ScanMarkdownFiles {
   }
 
   @trace
-  static async scanVaultCustomRegex(): Promise<Entry[]> {
+  static async scanVaultCustomRegex(matches: MatchStore): Promise<Entry[]> {
     const res: Entry[] = []
     const reserr: Entry[] = []
 
@@ -286,6 +293,7 @@ export class ScanMarkdownFiles {
     }
 
     const allFiles = await Utils.getFilesRecursively(sourcedir)
+    if (!addon.data.alive) return []
     const filteredFiles = allFiles.filter((file) => re_file.test(file.name))
 
     await Promise.all(
@@ -338,7 +346,7 @@ export class ScanMarkdownFiles {
     if (enableSaveData) Logger.addData(LogDataKey, res, true)
 
     if (reserr.length > 0) {
-      DataManager.markFail()
+      matches.markFail()
       Logger.log(LogDataKey, `ERROR :: ${reserr.length} Errors`, true, 'warn')
       const LogDataErrorsKey = `${LogDataKey}-Errors`
       if (enableSaveData) Logger.addData(LogDataErrorsKey, reserr, true)
@@ -426,7 +434,7 @@ export class ScanMarkdownFiles {
   }
 
   @trace
-  private static sliceObj(res: Entry[], citekeymap: Map<string, number[]>): Entry[] {
+  private static sliceObj(res: Entry[], citekeymap: Map<string, number[]>, matches = new MatchStore()): Entry[] {
     const reserr: Entry[] = []
 
     for (const entry_res of res) {
@@ -447,7 +455,7 @@ export class ScanMarkdownFiles {
     if (enableSaveData) Logger.addData(LogDataKey, res, true)
 
     if (reserr.length > 0) {
-      DataManager.markFail()
+      matches.markFail()
       Logger.log('sliceObj', `ERROR :: ${reserr.length} Errors`, true, 'warn')
       const LogDataErrorsKey = `${LogDataKey}-Errors`
       if (enableSaveData) Logger.addData('sliceObj-Errors', reserr, true)
@@ -486,7 +494,11 @@ export class ScanMarkdownFiles {
   }
 
   @trace
-  private static sliceObjCustomRegex(res: Entry[], zoterokeymap: Map<string, number[]>): Entry[] {
+  private static sliceObjCustomRegex(
+    res: Entry[],
+    zoterokeymap: Map<string, number[]>,
+    matches = new MatchStore(),
+  ): Entry[] {
     const reserr: Entry[] = []
 
     for (const entry_res of res) {
@@ -507,7 +519,7 @@ export class ScanMarkdownFiles {
     if (enableSaveData) Logger.addData(LogDataKey, res, true)
 
     if (reserr.length > 0) {
-      DataManager.markFail()
+      matches.markFail()
       Logger.log('sliceObjCustomRegex', `ERROR :: ${reserr.length} Errors`, true, 'warn')
       const LogDataErrorsKey = `${LogDataKey}-Errors`
       if (enableSaveData) Logger.addData('sliceObjCustomRegex-Errors', reserr, true)
@@ -546,13 +558,14 @@ export class ScanMarkdownFiles {
   }
 
   @trace
-  static async processData(): Promise<void> {
+  static async processData(matches: MatchStore): Promise<void> {
     let res: Entry[] = []
 
     const matchstrategy = getParam.matchstrategy().value
 
     if (matchstrategy === 'citekeyyaml' || matchstrategy === 'citekeyregexp') {
-      res = await this.scanVault()
+      res = await this.scanVault(matches)
+      if (!addon.data.alive) return
 
       if (res.length === 0) {
         let message: messageData
@@ -586,10 +599,12 @@ export class ScanMarkdownFiles {
       }
 
       const citekeymap = await this.mapCitekeysQuery()
+      if (!addon.data.alive) return
 
-      res = this.sliceObj(res, citekeymap)
+      res = this.sliceObj(res, citekeymap, matches)
     } else if (matchstrategy === 'zotitemkey') {
-      res = await this.scanVaultCustomRegex()
+      res = await this.scanVaultCustomRegex(matches)
+      if (!addon.data.alive) return
 
       if (res.length === 0) {
         let message: messageData
@@ -623,23 +638,24 @@ export class ScanMarkdownFiles {
       }
 
       const zoterokeymap = await this.mapIDkeysZoteroquery()
+      if (!addon.data.alive) return
 
-      res = this.sliceObjCustomRegex(res, zoterokeymap)
+      res = this.sliceObjCustomRegex(res, zoterokeymap, matches)
     }
 
     for (const entry_res of res) {
       for (const zotid of entry_res.zotids) {
         if (typeof zotid === 'number') {
-          DataManager.addEntry(zotid, entry_res)
+          matches.addEntry(zotid, entry_res)
         }
       }
     }
 
     const enableSaveData = Logger.mode() === 'maximal'
     const LogDataKey = 'scanVault'
-    if (enableSaveData) Logger.addData(LogDataKey, DataManager.data(), true)
+    if (enableSaveData) Logger.addData(LogDataKey, matches.data(), true)
 
-    if (DataManager.numberRecords() === 0) {
+    if (matches.numberRecords() === 0) {
       const message: messageData = {
         rowData: {
           title: 'No Matching Entries',
@@ -664,13 +680,13 @@ export class ScanMarkdownFiles {
       }
 
       Logger.addMessage(message)
-    } else if (!DataManager.isClean()) {
+    } else if (!matches.isClean()) {
       const message: messageData = {
         rowData: {
           title: 'Warning',
           message: [
             'There was an issue matching some of your Markdown notes.',
-            `(${DataManager.numberRecords()} notes were matched successfully).`,
+            matchedItemSummary(matches.numberRecords()),
           ].join('\n\n'),
         },
       }
@@ -696,6 +712,7 @@ export class ScanMarkdownFiles {
     const tagstr = getParam.tagstr().value
 
     const items_withtags: Zotero.Item[] = await Utils.findTaggedItems(tagstr)
+    if (!addon.data.alive) return []
     const items_withtags_zotids: number[] = items_withtags.map((item) => item.id)
 
     const items_withnotes: Zotero.Item[] = await Zotero.Items.getAsync(zotids)
@@ -711,11 +728,13 @@ export class ScanMarkdownFiles {
     const nitems_notlocatable = zotids.length - items_withnotes.length
 
     for (const item of items_removetag) {
+      if (!addon.data.alive) return []
       item.removeTag(tagstr)
       await item.saveTx()
     }
 
     for (const item of items_totag) {
+      if (!addon.data.alive) return []
       item.addTag(tagstr)
       await item.saveTx()
     }
@@ -724,7 +743,7 @@ export class ScanMarkdownFiles {
 
     const messageArray: NotificationMessage[] = [
       {
-        body: `Found ${items_withnotes.length} notes.`,
+        body: matchedItemSummary(items_withnotes.length),
         type: nitems_notlocatable === 0 ? 'success' : 'info',
       },
     ]
@@ -753,118 +772,99 @@ export class ScanMarkdownFiles {
     return messageArray
   }
 
-  @trace
-  static async syncRun() {
-    let dryrun = false
+  private static readonly queue = new SyncQueue<'sync' | 'report' | 'save'>()
 
-    DataManager.initialize()
-
-    await this.processData()
-
-    if (DataManager.numberRecords() === 0) {
-      dryrun = true
-    }
-
-    let messageArray: NotificationMessage[]
-    if (!dryrun) {
-      messageArray = await this.updateItems(DataManager.zotIds())
-    } else {
-      if (DataManager.numberRecords() === 0) {
-        messageArray = [
-          {
-            body: `Found ${DataManager.numberRecords()} notes. Check your settings.`,
-            type: 'error',
-          },
-        ]
-      } else {
-        messageArray = [{ body: `Found ${DataManager.numberRecords()} notes.`, type: 'info' }]
-      }
-    }
-
-    return messageArray
-  }
-
-  @trace
-  static async syncWrapper(displayReport = false, saveLogs = false) {
-    const debug = displayReport || saveLogs
-
-    if (debug) {
-      Logger.setDebugMode('maximal')
-    }
-
-    if (Logger.mode() === 'minimal') {
-      Logger.clear()
-    } else {
-      Logger.clearMessages()
-    }
-
-    let header = 'Error'
-
-    let messageArray: NotificationMessage[]
-
-    const configPass = wrappers.startupConfigCheck()
-    if (!configPass) {
-      // syncRun() is skipped, so the previous run's state would otherwise still read as clean.
-      DataManager.markFail()
-      header = 'Error - Configuration Invalid'
-      messageArray = [
-        {
-          body: `Aborting. Check the ${config.addonName} preferences.`,
-          type: 'error',
-        },
-      ]
-    } else {
+  static syncWrapper(displayReport = false, saveLogs = false) {
+    const mode = displayReport ? 'report' : saveLogs ? 'save' : 'sync'
+    return this.queue.run(mode, async () => {
+      if (!addon.data.alive) return
+      if (mode !== 'sync') Logger.setDebugMode('maximal')
       try {
-        messageArray = await this.syncRun()
-        header = 'Synced'
-      } catch (err) {
-        DataManager.markFail()
-        messageArray = [{ body: `An error occurred :: ${getErrorMessage(err)}`, type: 'error' }]
-      }
-    }
-
-    const summaryMessages = messageArray.map((msg) => `${msg.body}`)
-
-    const loggedMessages = Logger.getMessages()
-
-    if (displayReport) {
-      if (!DataManager.isClean() || DataManager.numberRecords() === 0 || addon.data.env === 'development') {
-        await this.displayReportDialog(summaryMessages, loggedMessages)
-      }
-    } else if (saveLogs) {
-      await systemInterface.dumpDebuggingLog()
-    } else {
-      for (const msg of loggedMessages) {
-        if (msg.notification) {
-          messageArray.push({
-            body: `${msg.notification.title}: ${msg.notification.body || ''}`,
-            type: msg.notification.type || 'error',
-          })
+        if (Logger.mode() === 'minimal') Logger.clear()
+        else Logger.clearMessages()
+        let header = 'Synced'
+        let messages: NotificationMessage[]
+        try {
+          if (!wrappers.startupConfigCheck()) {
+            DataManager.markFail()
+            header = 'Error - Configuration Invalid'
+            messages = [{ body: 'Aborting. Check the ' + config.addonName + ' preferences.', type: 'error' }]
+          } else {
+            const matches = new MatchStore()
+            await this.processData(matches)
+            if (!addon.data.alive) return
+            // The scan is complete. A failure to save tags must not hide its links.
+            publishMatches(matches)
+            if (matches.numberRecords() > 0) {
+              messages = await this.updateItems(matches.zotIds())
+            } else {
+              header = 'No Matching Entries'
+              messages = [
+                {
+                  body: `No Markdown notes matched any Zotero items. Check your ${config.addonName} settings.`,
+                  type: 'error',
+                },
+              ]
+            }
+            if (!addon.data.alive) return
+          }
+        } catch (error) {
+          if (!addon.data.alive) return
+          DataManager.markFail()
+          header = 'Error'
+          messages = [{ body: 'An error occurred :: ' + getErrorMessage(error), type: 'error' }]
         }
-      }
-      if (!DataManager.isClean() || DataManager.numberRecords() === 0) {
-        messageArray.push({
-          body: `For details, run "${getString('menuitem-troubleshoot')}" in Tools menu.`,
-          type: 'warn',
+
+        UIHelpers.ensureTroubleshootMenu()
+        if (getPref('configuration') !== version) setPref('configuration', version)
+        const needsHelp = !DataManager.isClean() || !DataManager.numberRecords()
+        if (mode === 'sync') {
+          for (const { notification } of Logger.getMessages()) {
+            if (notification)
+              messages.push({
+                body: notification.title + ': ' + (notification.body || ''),
+                type: notification.type || 'error',
+              })
+          }
+          if (needsHelp)
+            messages.push({
+              body: 'For details, run "' + getString('menuitem-troubleshoot') + '" in Tools menu.',
+              type: 'warn',
+            })
+          return () => Notifier.notify({ title: header, messageArray: messages })
+        }
+        if (mode === 'report' && !needsHelp && addon.data.env !== 'development') return
+        const maximal = Logger.mode() === 'maximal'
+        const logs = JSON.stringify(await Logger.dump(), null, 1)
+        if (!addon.data.alive) return
+        const report = Logger.getMessages().map((msg) => {
+          if (!msg.saveData) return msg
+          const data = msg.saveData.dataGetter()
+          return { ...msg, saveData: { ...msg.saveData, dataGetter: () => data } }
         })
+        return () => {
+          if (!addon.data.alive) return
+          return mode === 'save'
+            ? systemInterface.dumpDebuggingLog(logs)
+            : this.displayReportDialog(
+                messages.map((m) => m.body),
+                report,
+                maximal,
+                logs,
+              )
+        }
+      } finally {
+        if (mode !== 'sync') Logger.setDebugMode(getParam.debugmode().value)
       }
-      const notification: notificationData = {
-        title: header,
-        messageArray: messageArray,
-      }
-      Notifier.notify(notification)
-    }
-
-    if (getPref('configuration') !== version) {
-      setPref('configuration', version)
-    }
-
-    if (debug) {
-      Logger.setDebugMode(getParam.debugmode().value)
-    }
+    })
   }
 
-  static async displayReportDialog(summaryMessages: string[], loggedMessages: messageData[]) {
+  static async displayReportDialog(
+    summaryMessages: string[],
+    loggedMessages: messageData[],
+    enableSaveData: boolean,
+    logs: string,
+  ) {
     addon.data.dialog?.window?.close()
     addon.data.dialog = undefined
 
@@ -1033,13 +1033,11 @@ export class ScanMarkdownFiles {
       }
     }
 
-    const enableSaveData = Logger.mode() === 'maximal'
-
     if (enableSaveData) {
       dialogHelper.addButton(getString('report-savedebuglogs'), 'save', {
         noClose: true,
         callback: (e) => {
-          addon.hooks.saveLogs()
+          addon.hooks.saveLogs(logs)
         },
       })
     } else {
@@ -1062,14 +1060,14 @@ export class ScanMarkdownFiles {
 
     addon.data.dialog = dialogHelper
     await dialogData.unloadLock?.promise
-    addon.data.dialog = undefined
-    if (addon.data.alive)
-      Logger.log(
-        'displayReportDialog - Dialog closed',
-        `Closed dialog with ${dialogData._lastButtonId}.\nCheckbox: ${dialogData.checkboxValue}\nInput: ${dialogData.inputValue}.`,
-        false,
-        'info',
-      )
+    if (addon.data.dialog === dialogHelper) addon.data.dialog = undefined
+    if (!addon.data.alive) return
+    Logger.log(
+      'displayReportDialog - Dialog closed',
+      `Closed dialog with ${dialogData._lastButtonId}.\nCheckbox: ${dialogData.checkboxValue}\nInput: ${dialogData.inputValue}.`,
+      false,
+      'info',
+    )
     Logger.log('displayReportDialog - Dialog closed - dialogData', dialogData, false, 'info')
   }
 }

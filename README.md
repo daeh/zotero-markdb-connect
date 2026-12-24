@@ -2,12 +2,12 @@
 
 # MarkDB-Connect (Zotero Markdown DataBase Connect)
 
-[![zotero target version](https://img.shields.io/badge/Zotero-10-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org) [![Using Zotero Plugin Template](https://img.shields.io/badge/Using-Zotero%20Plugin%20Template-blue?style=flat-square&logo=github)](https://github.com/windingwind/zotero-plugin-template)
+[![zotero target version](https://img.shields.io/badge/Zotero-11-green?style=flat-square&logo=zotero&logoColor=CC2936)](https://www.zotero.org) [![Using Zotero Plugin Template](https://img.shields.io/badge/Using-Zotero%20Plugin%20Template-blue?style=flat-square&logo=github)](https://github.com/windingwind/zotero-plugin-template)
 
 - **_Scans your Markdown database and adds a colored tag to associated Zotero items._**
 - **_Jump to Markdown notes from the contextual menu of Zotero items._**
 - **_Supports various Markdown databases, including [Obsidian](https://obsidian.md), [logseq](https://logseq.com), and [Zettlr](https://www.zettlr.com)._**
-- **_Zotero 10 compatible._**
+- **_Supports Zotero 11, starting with 11.0._**
 
 ![MarkDBConnectScreenshot](./docs/assets/readme/MarkDBConnectScreenshot.png)
 
@@ -35,6 +35,8 @@ Opens an existing markdown note in [Obsidian](https://obsidian.md), [logseq](htt
 - Restart Zotero
 
 > [!NOTE]
+> The last release for Zotero 10 was [`v0.2.5`](https://github.com/daeh/zotero-markdb-connect/releases/tag/v0.2.5).
+>
 > The last release for Zotero 9 was [`v0.2.2`](https://github.com/daeh/zotero-markdb-connect/releases/tag/v0.2.2).
 >
 > The last release for Zotero 7 and 8 was [`v0.1.8`](https://github.com/daeh/zotero-markdb-connect/releases/tag/v0.1.8).

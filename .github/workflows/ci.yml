@@ -14,7 +14,7 @@ permissions:
 
 env:
   # Node 25+ no longer bundles Corepack; a pinned one is installed to manage Yarn.
-  COREPACK_VERSION: "0.36.0"
+  COREPACK_VERSION: "0.37.0"
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
 
 concurrency:
@@ -62,7 +62,9 @@ jobs:
             yarn-${{ runner.os }}-
 
       - name: Install dependencies
-        run: yarn install --immutable
+        run: |
+          yarn install --immutable
+          yarn verify:toolchain
         shell: bash
 
       - name: Lint without changes
@@ -103,8 +105,8 @@ jobs:
       matrix:
         # One pinned runtime per supported Zotero major.
         zotero:
-          - version: "10.0"
-            sha256: fad10b2bee0b6178248a0ffb7b4add0bc2b1e71088f47d5549423e1cc80034b8
+          - version: "11.0"
+            sha256: b701b3a1c2350098211724a87dc39dcb15e37046ae818b5ff7010d7b545407ba
     env:
       ZOTERO_ARCHIVE: .cache/zotero/Zotero-${{ matrix.zotero.version }}_linux-x86_64.tar.xz
       ZOTERO_RUNTIME: .cache/zotero/runtime-${{ matrix.zotero.version }}
@@ -144,13 +146,15 @@ jobs:
             yarn-${{ runner.os }}-
 
       - name: Install dependencies
-        run: yarn install --immutable
+        run: |
+          yarn install --immutable
+          yarn verify:toolchain
         shell: bash
 
       - name: Install Zotero runtime packages
         run: |
           sudo apt-get update
-          sudo apt-get install --yes libasound2t64 libdbus-glib-1-2 x11-xkb-utils xkb-data xvfb
+          sudo apt-get install --yes libasound2t64 libdbus-glib-1-2 x11-xkb-utils xkb-data xauth xvfb
         shell: bash
 
       - name: Cache Zotero ${{ matrix.zotero.version }} archive
@@ -186,17 +190,15 @@ jobs:
         shell: bash
 
       - name: Run in-Zotero tests
-        # The scaffold starts its own Xvfb when CI is set. Scaffold 0.9.4 exits 0
-        # whenever Zotero closes without a failure count, including when it exits
-        # before reporting any result, so require the reporter's success-form
-        # completion line as well.
+        # Start Xvfb here and fail if Zotero exits before reporting test results.
         run: |
-          yarn test:zotero 2>&1 | tee zotero-test.log
+          xvfb-run -a yarn test:zotero 2>&1 | tee zotero-test.log
           grep -Eq 'Test run completed - [1-9][0-9]* passed$' zotero-test.log \
             || { echo "::error::The Zotero test run never reported a completed, passing run"; exit 1; }
         shell: bash
         env:
           CI: true
+          ZOTERO_SETUP_COMPLETE: "1"
 
       - name: Upload Zotero test log on failure
         if: failure()
