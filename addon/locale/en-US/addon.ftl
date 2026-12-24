@@ -2,22 +2,22 @@ startup-begin = MarkDB-Connect loading
 startup-syncing = Syncing Notes
 startup-finish = MarkDB-Connect ready
 
-# .label attributes are needed for MenuManager; plain values for getString().
-context-submenu = MarkDB-Connect
+# A plain Fluent value replaces the menu’s children, including its icon and submenu.
+context-submenu =
     .label = MarkDB-Connect
-menuitem-prefs = MarkDB-Connect Preferences…
+menuitem-prefs =
     .label = MarkDB-Connect Preferences…
-menuitem-sync = MarkDB-Connect Sync Tags
+menuitem-sync =
     .label = MarkDB-Connect Sync Tags
-menuitem-troubleshoot = MarkDB-Connect Troubleshooting
+menuitem-troubleshoot =
     .label = MarkDB-Connect Troubleshooting
-contextmenuitem-reveal = Show Markdown File
+contextmenuitem-reveal =
     .label = Show Markdown File
-contextmenuitem-open-default = Open Markdown Note
+contextmenuitem-open-default =
     .label = Open Markdown Note
-contextmenuitem-open-obsidian = Open Note in Obsidian
+contextmenuitem-open-obsidian =
     .label = Open Note in Obsidian
-contextmenuitem-open-logseq = Open Note in logseq
+contextmenuitem-open-logseq =
     .label = Open Note in logseq
 
 prefs-title = MarkDB-Connect

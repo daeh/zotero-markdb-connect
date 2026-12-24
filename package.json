@@ -1,6 +1,6 @@
 {
   "name": "markdb-connect",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Zotero plugin that links your Markdown database to Zotero.",
   "author": "Dae Houlihan <dev@daeh.info> (https://daeh.info)",
   "license": "MIT",

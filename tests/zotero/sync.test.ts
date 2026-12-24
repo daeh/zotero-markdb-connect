@@ -67,6 +67,60 @@ describe('Markdown sync', function () {
     assert.isTrue(item.hasTag(fixtureTag))
   })
 
+  it('shows both Markdown icons on menu items and submenus', async function () {
+    assert.exists(item)
+    const selected = item
+    const win = Zotero.getMainWindow()
+    const doc = win.document
+    const { l10n } = doc
+    assert.exists(l10n)
+    const popupSet = doc.getElementById('zotero-itemmenu')?.parentElement
+    assert.exists(popupSet)
+    const icons = {
+      'open-default': `chrome://${config.addonRef}/content/icons/open-note.svg`,
+      'reveal': 'chrome://zotero/skin/16/universal/show-item.svg',
+    }
+    for (const uri of Object.values(icons)) {
+      const image = doc.createElementNS('http://www.w3.org/1999/xhtml', 'img') as HTMLImageElement
+      image.src = uri
+      await image.decode()
+    }
+
+    // Give Gecko a separate popup so the library's own menu stays intact.
+    const popup = doc.createXULElement('menupopup') as XULMenuPopupElement
+    const { data } = getTestPlugin().hooks.DataStore()
+    const original = data[selected.id]
+    popupSet.appendChild(popup)
+    try {
+      for (const tag of ['menuitem', 'menu']) {
+        data[selected.id] = tag === 'menuitem' ? [makeEntry([])] : [makeEntry([]), makeEntry([])]
+        Zotero.MenuManager.updateMenuPopup(popup, 'main/library/item', {
+          getContext: () => ({ items: [selected] }),
+          skipGrouping: true,
+        })
+        // Gecko renders the icon on popupshowing. Fluent must preserve it.
+        popup.dispatchEvent(new Event('popupshowing'))
+        for (const [action, uri] of Object.entries(icons)) {
+          const id = `${config.addonRef}-contextmenuitem-${action}`
+          const element = popup.querySelector(`${tag}[data-l10n-id="${id}"]:not([hidden])`)
+          assert.exists(element, `${tag} ${id}`)
+          await l10n.translateElements([element])
+          assert.isNotEmpty(element.getAttribute('label'), id)
+          const icon = element.firstElementChild
+          assert.exists(icon, id)
+          assert.isTrue(icon.matches('img.menu-icon'), id)
+          assert.include(win.getComputedStyle(icon)?.content, uri, id)
+          if (tag === 'menu') assert.lengthOf(element.querySelectorAll('.mdbc-linked-entry'), 2, id)
+        }
+        popup.dispatchEvent(new Event('popuphidden'))
+      }
+    } finally {
+      popup.remove()
+      if (original) data[selected.id] = original
+      else Reflect.deleteProperty(data, selected.id)
+    }
+  })
+
   it('publishes fresh links even when saving the tag fails', async function () {
     assert.exists(item)
     const plugin = getTestPlugin()

@@ -828,7 +828,7 @@ export class ScanMarkdownFiles {
           }
           if (needsHelp)
             messages.push({
-              body: 'For details, run "' + getString('menuitem-troubleshoot') + '" in Tools menu.',
+              body: 'For details, run "' + getString('menuitem-troubleshoot', 'label') + '" in Tools menu.',
               type: 'warn',
             })
           return () => Notifier.notify({ title: header, messageArray: messages })
