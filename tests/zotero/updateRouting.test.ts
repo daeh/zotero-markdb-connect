@@ -79,6 +79,7 @@ const betaEntries = (updateBetaManifest as Manifest).addons[config.addonID]?.upd
  * Add a row per release; a range left un-bumped fails here.
  */
 const ROUTING = [
+  { zotero: '11.0', installed: '0.2.4', expected: '0.3.0' },
   { zotero: '10.0', installed: '0.0.1', expected: '0.2.5' },
   { zotero: '9.0.6', installed: '0.0.1', expected: '0.2.2' },
   { zotero: '8.0', installed: '0.0.1', expected: '0.1.8' },
@@ -130,6 +131,8 @@ describe('updater routing', function () {
   it("never offers a release above a version line's ceiling", function () {
     // The complement of the table: each line must not reach the next line's release.
     const ceilings = [
+      { zotero: '10.0', mustNotReach: '0.3.0' },
+      { zotero: '11.0b1', mustNotReach: '0.3.0' },
       { zotero: '9.0.6', mustNotReach: '0.2.5' },
       { zotero: '9.0.6', mustNotReach: '0.2.4' },
       { zotero: '8.0', mustNotReach: '0.2.2' },
@@ -262,16 +265,12 @@ describe('updater routing', function () {
     })
 
     it('offers a stable Zotero 10 hotfix to beta-channel installs while a Zotero 11 prerelease leads', function () {
-      const betaFeed = [
-        entry('0.2.7', ...ZOTERO_10),
-        entry('0.3.0-beta.1', ...ZOTERO_11),
-        entry('0.2.6', ...ZOTERO_10),
-        ...betaEntries,
-      ]
+      // This scenario predates the stable Zotero 11 bridge.
+      const stableFeed = [entry('0.2.7', ...ZOTERO_10), entry('0.2.6', ...ZOTERO_10)]
+      const betaFeed = [entry('0.3.0-beta.1', ...ZOTERO_11), ...stableFeed]
       assert.strictEqual(selectUpdate(betaFeed, '10.0', '0.2.6')?.version, '0.2.7')
       assert.strictEqual(selectUpdate(betaFeed, '11.0', '0.2.6')?.version, '0.3.0-beta.1')
 
-      const stableFeed = [entry('0.2.7', ...ZOTERO_10), entry('0.2.6', ...ZOTERO_10), ...releaseEntries]
       assert.strictEqual(selectUpdate(stableFeed, '10.0', '0.2.6')?.version, '0.2.7')
       assert.isNull(selectUpdate(stableFeed, '11.0', '0.2.6'))
     })

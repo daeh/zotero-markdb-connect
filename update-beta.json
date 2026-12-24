@@ -3,6 +3,17 @@
     "daeda@mit.edu": {
       "updates": [
         {
+          "version": "0.3.0",
+          "update_link": "https://github.com/daeh/zotero-markdb-connect/releases/download/v0.3.0/markdb-connect.xpi",
+          "update_hash": "sha512:9f4e19052d05af405ee1a31cf1cec074dfb0d8526d53265dc763db6b26f56e08ce3e85daba6f7dcd03597ab95dae5dc988aaefb811ac1d78f9ff83786e531d55",
+          "applications": {
+            "zotero": {
+              "strict_min_version": "11.0",
+              "strict_max_version": "11.*"
+            }
+          }
+        },
+        {
           "version": "0.2.5",
           "update_link": "https://github.com/daeh/zotero-markdb-connect/releases/download/v0.2.5/markdb-connect.xpi",
           "update_hash": "sha512:f4b422e4ad42ebbd8e82d09bf259399c308c702d2497573451236d6fde1df73f39e58870bc7523db8f9226d5932ba9a6262ba97860b966ace55ae44858299c64",
